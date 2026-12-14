@@ -413,6 +413,16 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
       plain ??= filtered.find((h) => h.plainLyrics?.trim())?.plainLyrics;
     }
   }
+  if (!synced && title && artist) {
+    const titleHits = json<{ syncedLyrics?: string; plainLyrics?: string; duration?: number }[]>(
+      await lyricsGet(urlWith('https://lrclib.net/api/search', { q: title })),
+    );
+    const filtered = (titleHits ?? [])
+      .filter((h) => secs <= 0 || h.duration == null || Math.abs(h.duration - secs) <= 5)
+      .sort((a, b) => Math.abs((a.duration ?? 0) - secs) - Math.abs((b.duration ?? 0) - secs));
+    synced = filtered.find((h) => h.syncedLyrics?.trim())?.syncedLyrics;
+    plain ??= filtered.find((h) => h.plainLyrics?.trim())?.plainLyrics;
+  }
   if (synced) return fromLines(parseLrc(synced));
   return plain ? fromLines(plainLines(plain)) : null;
 }
