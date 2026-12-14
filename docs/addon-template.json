@@ -1,0 +1,13 @@
+{
+  "id": "com.example.music-addon",
+  "name": "Example Audio Source",
+  "version": "1.0.0",
+  "description": "Minimal starter addon for Music",
+  "author": "your-github-handle",
+  "capabilities": ["stream", "search"],
+  "endpoints": {
+    "health": "https://your-addon.example.com/health",
+    "search": "https://your-addon.example.com/search?q={query}",
+    "resolve": "https://your-addon.example.com/resolve?id={id}"
+  }
+}
