@@ -79,6 +79,20 @@
 
 <div align="center">
 
+<h1><a id="install"></a>Install (macOS)</h1>
+
+Download the latest `.dmg` from [Releases](https://github.com/archiboltmusk/music/releases), drag **Music.app** to **Applications**, and if macOS Gatekeeper prompts on first launch, run:
+
+```bash
+xattr -cr /Applications/Music.app
+```
+
+</div>
+
+---
+
+<div align="center">
+
 <h1><a id="contributing"></a>Contributing & Addons</h1>
 
 Based on [BitChord](https://github.com/kushagrasinghx/BitChord) (GPLv3). Contributions and community addons are welcome—see [docs/ADDONS.md](docs/ADDONS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
