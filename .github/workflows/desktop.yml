@@ -103,7 +103,7 @@ jobs:
       # electron-builder ad-hoc signs the macOS build (electron-builder.yml).
       - name: Package
         working-directory: web/desktop
-        run: pnpm exec electron-builder ${{ matrix.target }} --publish never
+        run: node scripts/build.mjs --with-app && pnpm exec electron-builder ${{ matrix.target }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
