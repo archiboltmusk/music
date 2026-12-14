@@ -16,7 +16,7 @@ import {
   type BridgeErrorCode,
   type BridgeRequest,
   type BridgeResponse,
-} from '@bitchord/shared/bridge';
+} from '@music/shared/bridge';
 import { spawnFfmpegFlacStream } from './mediaFallback';
 
 /**

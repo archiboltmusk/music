@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { SpotifyUserSummary } from '@bitchord/shared/bridge';
+import type { SpotifyUserSummary } from '@music/shared/bridge';
 import { searchSpotifyUsers } from '@/data/spotify/api';
 import { openSpotifySignIn, useSetSpotifyConnected } from '@/extension/useSpotifyAuth';
 import { mergeFriendLists, useFriends } from '@/friends/friendsStore';

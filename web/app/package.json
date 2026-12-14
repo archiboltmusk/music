@@ -1,5 +1,5 @@
 {
-  "name": "@bitchord/app",
+  "name": "@music/app",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "postinstall": "node scripts/patch-am-lyrics.mjs"
   },
   "dependencies": {
-    "@bitchord/shared": "workspace:*",
+    "@music/shared": "workspace:*",
     "@tanstack/react-query": "^5.104.3",
     "@tanstack/react-virtual": "^3.14.19",
     "@uimaxbai/am-lyrics": "^1.8.2",

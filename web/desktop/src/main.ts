@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, powerMo
 import { existsSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { errorResponse, isBridgeRequest, okResponse, type BridgeEvent, type BridgeRequest, type Capability } from '@bitchord/shared/bridge';
+import { errorResponse, isBridgeRequest, okResponse, type BridgeEvent, type BridgeRequest, type Capability } from '@music/shared/bridge';
 import { handleAddonRequest, isAddonRequest, mediaScheme, serveAddonMedia } from './addons';
 import { resolveYtDlpAudio } from './mediaFallback';
 import { disposeNativeAudio, handleAudioRequest, isAudioRequest, setNativePlaybackEventHandler, setNativeRemoteCommandHandler, updateNativeNowPlaying } from './nativeAudio';

@@ -1,7 +1,7 @@
 .PHONY: dev typecheck test dist-mac
 
 dev:
-	cd web && pnpm --filter @bitchord/desktop dev
+	cd web && pnpm --filter @music/desktop dev
 
 typecheck:
 	cd web && pnpm -r typecheck

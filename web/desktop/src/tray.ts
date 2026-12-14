@@ -1,6 +1,6 @@
 import { app, Menu, nativeImage, powerMonitor, Tray, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 import { join } from 'node:path';
-import type { AudioOutputDeviceInfo } from '@bitchord/shared/bridge';
+import type { AudioOutputDeviceInfo } from '@music/shared/bridge';
 import { FileStorage } from './storage';
 import { configSet } from './configStore';
 import { listNativeAudioDevices, setDefaultNativeAudioDevice } from './nativeAudio';

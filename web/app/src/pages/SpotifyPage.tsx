@@ -1,6 +1,6 @@
 import { Loader2, Search, UserPlus, Users, X } from 'lucide-react';
 import { useState } from 'react';
-import type { SpotifyUserSummary } from '@bitchord/shared/bridge';
+import type { SpotifyUserSummary } from '@music/shared/bridge';
 import { PageHeader } from '@/components/PageHeader';
 import { SquareLockup } from '@/components/music/Lockups';
 import { EmptyState, LoadError, NeedsExtension, stateStyles } from '@/components/music/States';

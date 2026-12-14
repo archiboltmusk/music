@@ -1,4 +1,4 @@
-import type { SpotifyAuthState, SpotifyFriendActivity, SpotifyPage, SpotifyPlaylist, SpotifyTrack, SpotifyUserProfile, SpotifyUserSummary } from '@bitchord/shared/bridge';
+import type { SpotifyAuthState, SpotifyFriendActivity, SpotifyPage, SpotifyPlaylist, SpotifyTrack, SpotifyUserProfile, SpotifyUserSummary } from '@music/shared/bridge';
 import { installSpotifyFetchRule } from './rules';
 
 /**

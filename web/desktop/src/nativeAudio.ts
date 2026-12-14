@@ -12,7 +12,7 @@ import {
   type BridgeRequest,
   type BridgeResponse,
   type NativePlaybackState,
-} from '@bitchord/shared/bridge';
+} from '@music/shared/bridge';
 
 interface HelperStatus {
   supported: boolean;

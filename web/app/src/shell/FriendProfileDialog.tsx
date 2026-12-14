@@ -16,7 +16,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
-import type { SpotifyUserProfile, SpotifyUserSummary } from '@bitchord/shared/bridge';
+import type { SpotifyUserProfile, SpotifyUserSummary } from '@music/shared/bridge';
 import { playList } from '@/components/music/play';
 import { fetchSpotifyUserConnections, fetchSpotifyUserProfile, openInSpotifyUrl } from '@/data/spotify/api';
 import { useFriends } from '@/friends/friendsStore';

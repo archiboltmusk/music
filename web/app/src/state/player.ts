@@ -1,4 +1,4 @@
-import type { AudioHardwareStatus, AudioTransportType, BridgeEvent, DetectedExtension } from '@bitchord/shared/bridge';
+import type { AudioHardwareStatus, AudioTransportType, BridgeEvent, DetectedExtension } from '@music/shared/bridge';
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
 import { getBridge } from '@/extension/bridge';

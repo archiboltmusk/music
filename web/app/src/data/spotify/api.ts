@@ -1,4 +1,4 @@
-import type { SpotifyPlaylist, SpotifyTrack } from '@bitchord/shared/bridge';
+import type { SpotifyPlaylist, SpotifyTrack } from '@music/shared/bridge';
 import { best, type MatchCandidate } from '@/data/match/trackMatcher';
 import { searchSongs } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
@@ -143,13 +143,13 @@ export type SpotifyFriendActivityStatus =
   | 'error';
 
 export interface SpotifyFriendActivityResult {
-  friends: import('@bitchord/shared/bridge').SpotifyFriendActivity[];
+  friends: import('@music/shared/bridge').SpotifyFriendActivity[];
   status: SpotifyFriendActivityStatus;
   problem: string | null;
 }
 
 let lastFriendActivityCache: {
-  friends: import('@bitchord/shared/bridge').SpotifyFriendActivity[];
+  friends: import('@music/shared/bridge').SpotifyFriendActivity[];
   fetchedAt: number;
 } | null = null;
 
