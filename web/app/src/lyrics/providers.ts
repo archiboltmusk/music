@@ -423,6 +423,13 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
     synced = filtered.find((h) => h.syncedLyrics?.trim())?.syncedLyrics;
     plain ??= filtered.find((h) => h.plainLyrics?.trim())?.plainLyrics;
   }
+  const stripBlogHeaders = (raw: string | undefined) =>
+    raw
+      ?.split('\n')
+      .filter((l) => !/^(?:.*lyrics\s+(?:in\s+\w+|english\s+translation)|গানের মূল ভাব)\s*$/i.test(l.trim()))
+      .join('\n');
+  synced = stripBlogHeaders(synced);
+  plain = stripBlogHeaders(plain);
   if (synced) return fromLines(parseLrc(synced));
   return plain ? fromLines(plainLines(plain)) : null;
 }
