@@ -21,7 +21,7 @@ const INDIC_RE = /[\u0900-\u0DFF]/;
 export function detectLyricsBucket(title: string, artist: string): ProviderBucket {
   const combined = `${title} ${artist}`;
   if (INDIC_RE.test(combined)) return 'regional';
-  if (/\b(?:bollywood|tollywood|punjabi|bengali|tamil|telugu|malayalam|kannada|marathi|rabindra|sufi|ghazal|arijit|shreya|pritam|anupam|rahman|diljit|sidhu|karan aujla|nucleya|coke studio)\b/i.test(combined)) {
+  if (/\b(?:bollywood|tollywood|punjabi|bengali|bangla|tamil|telugu|malayalam|kannada|marathi|rabindra|sufi|ghazal|arijit|shreya|pritam|anupam|rahman|diljit|sidhu|karan aujla|nucleya|coke studio|miles|prottasha|fossils|artcell|rupam)\b/i.test(combined)) {
     return 'regional';
   }
   return 'global';
@@ -112,8 +112,9 @@ export function rankEnabledSources(
   const baseIndex = new Map<LyricsSourceId, number>(sources.map((id, i) => [id, i]));
 
   return [...sources].sort((a, b) => {
-    const scoreA = providerScore(bucketStats[a]);
-    const scoreB = providerScore(bucketStats[b]);
+    const regionalPrior = (id: LyricsSourceId) => (bucket === 'regional' && id === 'lrclib' ? 0.35 : 0);
+    const scoreA = providerScore(bucketStats[a]) + regionalPrior(a);
+    const scoreB = providerScore(bucketStats[b]) + regionalPrior(b);
     if (Math.abs(scoreB - scoreA) > 0.12) {
       return scoreB - scoreA;
     }
