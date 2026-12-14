@@ -264,7 +264,7 @@ function AddonRow({ source, first, last }: { source: AddonConfig; first: boolean
             />
           );
         })()}
-        {source.enabled && (health.data?.kind === 'cooldown' || health.data?.kind === 'degraded' || health.data?.kind === 'down') && (
+        {source.enabled && (health.data?.kind === 'cooldown' || health.data?.kind === 'degraded' || health.data?.kind === 'unreachable') && (
           <button
             className={iconButton}
             onClick={() => {

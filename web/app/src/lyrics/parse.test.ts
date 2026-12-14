@@ -120,7 +120,7 @@ describe('TTML writer', () => {
             ],
           },
         ],
-      },
+      } as unknown as Parameters<typeof writeTtml>[0][number],
     ]);
     expect(ttml).toContain('>इंत</span>');
     expect(ttml).toContain('>ज़ार</span>');

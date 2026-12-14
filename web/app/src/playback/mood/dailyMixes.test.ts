@@ -9,10 +9,9 @@ const track = (id: string, title = `Song ${id}`): Track => ({
   artists: [{ name: 'Artist', id: null }],
   album: null,
   durationSec: 180,
-  durationText: '3:00',
   thumbnail: null,
   explicit: false,
-});
+} as unknown as Track);
 
 describe('dailyMixes', () => {
   it('classifies hours into morning, afternoon, evening, and night buckets', () => {

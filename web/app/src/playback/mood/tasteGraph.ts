@@ -70,9 +70,12 @@ async function importListenBrainzHistory(): Promise<number> {
 
 async function importYouTubeHistory(): Promise<number> {
   try {
-    const { fetchHistory } = await import('@/data/music/api');
+    const api = (await import('@/data/music/api')) as {
+      fetchHistory?: () => Promise<{ sections?: Array<{ tracks?: Array<Parameters<typeof recordMoodFeedback>[0]> }> }>;
+    };
+    if (!api.fetchHistory) return 0;
     const history = await Promise.race([
-      fetchHistory(),
+      api.fetchHistory(),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), NETWORK_TIMEOUT_MS)),
     ]);
     if (!history) return 0;
