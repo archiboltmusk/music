@@ -43,7 +43,9 @@
   --mobile-top-bar-height: 52px;
   --mini-player-height: 52px;
 
-  /* ---- Radii ------------------------------------------------------------- */
+  /* ---- Radii & Glass ----------------------------------------------------- */
+  --glass-blur: blur(28px) saturate(180%);
+  --focus-ring: 0 0 0 3px rgba(250, 36, 60, 0.35);
   --radius-artwork-small: 5px; /* 40px track rows, horizontal lockups */
   --radius-artwork-medium: 7px; /* square lockups */
   --radius-artwork-large: 10px; /* album header, editorial cards */
