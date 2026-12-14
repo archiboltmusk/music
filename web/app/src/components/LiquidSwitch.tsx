@@ -95,6 +95,11 @@ export function LiquidSwitch({ checked, onChange, disabled = false }: LiquidSwit
           setDragRatio(null);
           if (next !== checked) onChange(next);
           triggerPulse();
+        } else if (drag) {
+          suppressClickRef.current = true;
+          setDragRatio(null);
+          onChange(!checked);
+          triggerPulse();
         } else {
           setDragRatio(null);
         }
