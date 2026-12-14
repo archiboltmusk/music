@@ -1228,6 +1228,15 @@ if CommandLine.arguments.contains("--daemon") {
     ))
     exit(0)
   }
+  var defaultOutAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultOutAddr, DispatchQueue.main) { _, _ in
+    // Re-emit status so the desktop app sees AirPods/Bluetooth route changes immediately.
+    printJSON(buildStatus())
+  }
   RunLoop.main.run()
 }
 
