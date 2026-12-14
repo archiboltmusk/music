@@ -17,7 +17,6 @@ import { PillLoader } from '@/components/PillLoader';
 import { FavoriteButton } from '@/components/music/FavoriteButton';
 import { TrackMenu } from '@/components/music/TrackMenu';
 import { albumHref } from '@/components/music/links';
-import { AudioVisualizer } from '@/components/player/AudioVisualizer';
 import { MotionArtwork } from '@/components/music/MotionArtwork';
 import { VideoSurface } from '@/components/music/VideoSurface';
 import { useTrackMotion } from '@/data/apple/motionArt';
@@ -253,7 +252,6 @@ function Transport() {
       >
         {loading ? <PillLoader size={30} /> : <PlayPauseIcon playing={playing} size={48} />}
       </button>
-      <AudioVisualizer analyser={null} height={24} barCount={24} />
       <button
         className={skip}
         disabled={!hasTrack || !hasNext}
