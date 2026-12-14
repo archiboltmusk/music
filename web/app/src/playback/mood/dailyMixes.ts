@@ -3,7 +3,7 @@ import type { Track } from '@/data/music/types';
 import type { FriendProfile } from '@/friends/types';
 import type { PlayEvent } from '@/playback/listeningStats';
 import { useListeningStats } from '@/playback/listeningStats';
-import { buildMoodRankedAutoplayDetailed, loadMoodProfile } from './moodEngine';
+import { buildMoodRankedAutoplayDetailed, getMoodFingerprint, loadMoodProfile } from './moodEngine';
 
 export type TimeBucket = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -177,7 +177,7 @@ export function buildDailyMixes(
     20,
   );
 
-  return [
+  const baseMixes: DailyMix[] = [
     {
       id: `daily:${bucket}`,
       title: meta.title,
@@ -199,7 +199,108 @@ export function buildDailyMixes(
       gradient: 'from-purple-500/30 via-pink-500/15 to-transparent',
       tracks: freshMixTracks,
     },
-  ].filter((m) => m.tracks.length > 0);
+  ];
+
+  // 4. Taste-Persona Clustering (Tier 3): partition rich listening histories (>=12 events) into distinct sonic personas.
+  if (events.length >= 12) {
+    const personaMixes = buildTastePersonaMixes(repeatTracks, moodProfile);
+    baseMixes.push(...personaMixes);
+  }
+
+  return baseMixes.filter((m) => m.tracks.length > 0);
+}
+
+interface PersonaSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  gradient: string;
+  centroid: [number, number, number];
+}
+
+const PERSONA_SPECS: readonly PersonaSpec[] = [
+  {
+    id: 'persona:driving',
+    title: 'High-Energy & Driving',
+    subtitle: 'Your upbeat, high-BPM momentum tracks',
+    gradient: 'from-orange-500/30 via-red-500/15 to-transparent',
+    centroid: [0.8, 0.68, 0.7],
+  },
+  {
+    id: 'persona:acoustic',
+    title: 'Late-Night Acoustic',
+    subtitle: 'Tender, low-key & atmospheric cuts',
+    gradient: 'from-slate-500/35 via-indigo-500/15 to-transparent',
+    centroid: [0.3, 0.32, 0.25],
+  },
+  {
+    id: 'persona:chill',
+    title: 'Melodic Chill',
+    subtitle: 'Warm mid-tempo grooves from your rotation',
+    gradient: 'from-teal-500/30 via-cyan-500/15 to-transparent',
+    centroid: [0.48, 0.58, 0.42],
+  },
+];
+
+function buildTastePersonaMixes(
+  repeatTracks: Track[],
+  moodProfile: ReturnType<typeof loadMoodProfile>,
+): DailyMix[] {
+  if (repeatTracks.length < 8) return [];
+
+  const points = repeatTracks.map((track) => {
+    const fp = getMoodFingerprint(track, moodProfile);
+    const bpmNorm = Math.max(0, Math.min(1, ((fp.bpm ?? 104) - 60) / 100));
+    return { track, vec: [fp.energy, fp.valence, bpmNorm] as [number, number, number] };
+  });
+
+  let centroids = PERSONA_SPECS.map((p) => [...p.centroid] as [number, number, number]);
+  let assignments = new Array<number>(points.length).fill(0);
+
+  for (let iter = 0; iter < 2; iter++) {
+    assignments = points.map((pt) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let c = 0; c < centroids.length; c++) {
+        const cen = centroids[c]!;
+        const d =
+          (pt.vec[0] - cen[0]) ** 2 +
+          (pt.vec[1] - cen[1]) ** 2 +
+          (pt.vec[2] - cen[2]) ** 2;
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = c;
+        }
+      }
+      return bestIdx;
+    });
+
+    centroids = centroids.map((prev, c) => {
+      const members = points.filter((_, idx) => assignments[idx] === c);
+      if (members.length < 2) return prev;
+      const sum = members.reduce<[number, number, number]>(
+        (acc, m) => [acc[0] + m.vec[0], acc[1] + m.vec[1], acc[2] + m.vec[2]],
+        [0, 0, 0],
+      );
+      return [sum[0] / members.length, sum[1] / members.length, sum[2] / members.length] as [number, number, number];
+    });
+  }
+
+  const mixes: DailyMix[] = [];
+  for (let c = 0; c < PERSONA_SPECS.length; c++) {
+    const spec = PERSONA_SPECS[c]!;
+    const clusterTracks = points.filter((_, idx) => assignments[idx] === c).map((p) => p.track);
+    if (clusterTracks.length >= 4) {
+      mixes.push({
+        id: spec.id,
+        title: spec.title,
+        subtitle: spec.subtitle,
+        gradient: spec.gradient,
+        tracks: spaceArtists(clusterTracks, 20),
+      });
+    }
+  }
+  return mixes;
 }
 
 /** Interleaves user tracks and friend tracks 1-for-1, deduplicated by videoId. */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AudioLines, AudioWaveform, CloudRain, Disc3, FastForward, Gauge, Globe, Headphones, ListMusic, Lock, Moon, Sliders, Speaker, Timer, Volume2, Zap } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { useExtension } from '@/extension/useExtension';
-import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, pauseForSleep, usePlayer } from '@/state/player';
+import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, pauseForSleep, resetDeviceProfile, usePlayer } from '@/state/player';
 import { AUTOMIX_BLEND_OPTIONS } from '@/playback/automix/choices';
 import type { AutomixOutroMode } from '@/playback/automix/analysis/outroClassifier';
 import { AMBIENCE_SOUNDS, formatFocusCountdown, POMODORO_PRESETS, useFocusAmbience, type AmbienceSoundId } from '@/playback/ambience';
@@ -40,6 +40,7 @@ export default function PlaybackSettingsPage() {
   const bitPerfectMode = usePlayer((s) => s.bitPerfectMode);
   const autoSampleRateSwitch = usePlayer((s) => s.autoSampleRateSwitch);
   const exclusiveAudioMode = usePlayer((s) => s.exclusiveAudioMode);
+  const autoAirPodsEq = usePlayer((s) => s.autoAirPodsEq);
   const {
     setAutoplay,
     setCrossfade,
@@ -60,11 +61,15 @@ export default function PlaybackSettingsPage() {
     setBitPerfectMode,
     setAutoSampleRateSwitch,
     setExclusiveAudioMode,
+    setAutoAirPodsEq,
   } = usePlayer.getState();
   const ext = useExtension();
   const hasAudioHardware = ext.state === 'present' && ext.extension.info.capabilities.includes('audio');
   const automixWarning = useTurnOnAutomix();
   const [invidiousFallback, setInvidiousFallback] = useState(() => isInvidiousFallbackEnabled());
+  const [profileRevision, setProfileRevision] = useState(0);
+  void profileRevision;
+  const profileInfo = getActiveDeviceProfileInfo();
 
   const ambienceSound = useFocusAmbience((s) => s.sound);
   const ambienceVolume = useFocusAmbience((s) => s.volume);
@@ -238,6 +243,37 @@ export default function PlaybackSettingsPage() {
 
         <h2 className="mt-2 px-1 type-title-3 text-secondary">Audio & DSP</h2>
         <section className={settingsUi.group}>
+          {(hasAudioHardware || profileInfo.deviceName) && (
+            <div className={settingsUi.controlRow}>
+              <span className={settingsUi.rowIcon} aria-hidden="true">
+                <Speaker size={18} />
+              </span>
+              <span className="min-w-0 flex-1 flex flex-col">
+                <span className="type-title-3 text-primary">
+                  {profileInfo.deviceName ?? 'System Output'}
+                  {profileInfo.sampleRateHz ? ` · ${Math.round(profileInfo.sampleRateHz / 100) / 10} kHz` : ''}
+                </span>
+                <span className="type-footnote text-secondary">
+                  {profileInfo.hasCustomProfile
+                    ? 'Custom per-device DSP & CoreAudio profile saved automatically.'
+                    : 'Default profile — DSP, EQ & Exclusive changes auto-save for this device.'}
+                </span>
+              </span>
+              {profileInfo.hasCustomProfile && profileInfo.deviceName && (
+                <button
+                  type="button"
+                  className="cursor-pointer rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-subhead-emphasized text-primary hover:bg-white/[0.12]"
+                  onClick={() => {
+                    resetDeviceProfile(profileInfo.deviceName!);
+                    setProfileRevision((r) => r + 1);
+                    toast(`Reset profile for ${profileInfo.deviceName}`);
+                  }}
+                >
+                  Reset Profile
+                </button>
+              )}
+            </div>
+          )}
           <Toggle
             label="Bit-Perfect Direct Mode"
             detail="Bypasses EQ, crossfeed, spatial stage, night mode, loudness leveling, skip silence, and crossfade/AutoMix, locking speed at 1.0× and routing volume to hardware DAC when supported."
@@ -269,6 +305,13 @@ export default function PlaybackSettingsPage() {
             icon={<Sliders size={18} />}
             checked={eqEnabled}
             onChange={setEqEnabled}
+          />
+          <Toggle
+            label="Auto-apply AirPods AutoEQ"
+            detail="Automatically applies Harman-target AutoEQ and Crossfeed when AirPods are connected, without overwriting custom EQ presets."
+            icon={<Headphones size={18} />}
+            checked={autoAirPodsEq}
+            onChange={setAutoAirPodsEq}
           />
           {eqEnabled && (
             <>

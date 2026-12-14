@@ -370,4 +370,105 @@ describe('moodEngine', () => {
 
     expect(out).toHaveLength(2);
   });
+
+  it('tracks device-aware contextual rewards and blends them in Thompson Sampling', () => {
+    const trackA = makeTrack('dev_a', 'Headphone Banger', 'Artist A', 200);
+    const trackB = makeTrack('dev_b', 'Speaker Chill', 'Artist B', 200);
+
+    recordMoodFeedback(trackA, 'favorite', new Date(), 'AirPods Max');
+    recordMoodFeedback(trackA, 'complete', new Date(), 'AirPods Max');
+    recordMoodFeedback(trackB, 'skip', new Date(), 'AirPods Max');
+
+    const profile = loadMoodProfile();
+    expect(profile.rewards.dev_a?.deviceRewards?.['airpods max']?.alpha).toBeGreaterThan(3);
+    expect(profile.rewards.dev_b?.deviceRewards?.['airpods max']?.beta).toBeGreaterThan(2);
+
+    const out = buildMoodRankedAutoplayDetailed({
+      existing: [makeTrack('seed_dev', 'Anchor', 'Seed', 200)],
+      radioCandidates: [
+        { track: trackA, isVideo: false },
+        { track: trackB, isVideo: false },
+      ],
+      limit: 2,
+      outputDevice: 'AirPods Max',
+      rng: seededRng(13),
+    });
+    expect(out[0]!.track.videoId).toBe('dev_a');
+  });
+
+  it('bridges explicit mood switches via ISO-principle trajectory and propagates timbre features', () => {
+    const calmA = makeTrack('iso_c1', 'Slow Rain', 'Calm A', 210);
+    const calmB = makeTrack('iso_c2', 'Soft Piano', 'Calm B', 210);
+    recordTrackFingerprint({
+      videoId: 'iso_c1',
+      bpm: 78,
+      camelotKey: '5A',
+      energy: 0.25,
+      valence: 0.3,
+      analyzed: true,
+      updatedAt: Date.now(),
+    });
+    recordTrackFingerprint({
+      videoId: 'iso_c2',
+      bpm: 80,
+      camelotKey: '5A',
+      energy: 0.28,
+      valence: 0.32,
+      analyzed: true,
+      updatedAt: Date.now(),
+    });
+    recordMoodFeedback(calmA, 'complete');
+    recordMoodFeedback(calmB, 'complete');
+
+    const bridgeTrack = makeTrack('iso_bridge', 'Mid-Tempo Groove', 'Bridge Artist', 200);
+    recordTrackFingerprint({
+      videoId: 'iso_bridge',
+      bpm: 108,
+      camelotKey: '6A',
+      energy: 0.56,
+      valence: 0.58,
+      analyzed: true,
+      updatedAt: Date.now(),
+    });
+    const peakWorkout = makeTrack('iso_peak', 'Max Intensity', 'Peak Artist', 180);
+    recordTrackFingerprint({
+      videoId: 'iso_peak',
+      bpm: 136,
+      camelotKey: '9B',
+      energy: 0.92,
+      valence: 0.74,
+      analyzed: true,
+      updatedAt: Date.now(),
+    });
+
+    const isoOut = buildMoodRankedAutoplayDetailed({
+      existing: [calmB],
+      radioCandidates: [
+        { track: bridgeTrack, isVideo: false },
+        { track: peakWorkout, isVideo: false },
+      ],
+      limit: 2,
+      mood: 'workout',
+      rng: seededRng(21),
+    });
+    expect(isoOut[0]!.track.videoId).toBe('iso_bridge');
+
+    const fp = fingerprintFromAnalysis('timbre_1', {
+      bpm: 118,
+      camelot: { num: 7, letter: 'B' },
+      energy: 0.72,
+      brightness: 0.65,
+      percussiveness: 0.58,
+    });
+    expect(fp.brightness).toBe(0.65);
+    expect(fp.percussiveness).toBe(0.58);
+
+    const oldSkip = makeTrack('mere_1', 'Unfamiliar Track', 'Artist M', 200);
+    const threeDaysAgo = new Date(Date.now() - 72 * 3_600_000);
+    recordMoodFeedback(oldSkip, 'skip', threeDaysAgo);
+
+    const profile = loadMoodProfile();
+    expect(profile.rewards.mere_1?.skips).toBe(1);
+    expect(profile.rewards.mere_1?.plays).toBe(0);
+  });
 });

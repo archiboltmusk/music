@@ -305,10 +305,12 @@ export function createDspChain(ctx: AudioContext, destination: AudioNode): DspCh
   const apply = (settings: DspSettings) => {
     const now = ctx.currentTime;
     bypassed = isDspBypassed(settings);
-    bypassGain.gain.setTargetAtTime(bypassed ? 1 : 0, now, 0.015);
-    fxInputGain.gain.setTargetAtTime(bypassed ? 0 : 1, now, 0.015);
-
     const bands = normalizeEqBands(settings.eqBands);
+    const maxBoostDb = !bypassed && settings.eqEnabled ? Math.max(0, ...bands) : 0;
+    const preampLinear = maxBoostDb > 0 ? Math.pow(10, -maxBoostDb / 20) : 1;
+    bypassGain.gain.setTargetAtTime(bypassed ? 1 : 0, now, 0.015);
+    fxInputGain.gain.setTargetAtTime(bypassed ? 0 : preampLinear, now, 0.015);
+
     eqFilters.forEach((filter, i) => {
       const targetGain = !bypassed && settings.eqEnabled ? (bands[i] ?? 0) : 0;
       filter.gain.setTargetAtTime(targetGain, now, 0.02);

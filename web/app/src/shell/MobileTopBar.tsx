@@ -18,7 +18,7 @@ export function MobileTopBar() {
         to="/home"
         state={{ restoreScroll: true }}
         className="inline-flex items-center gap-1.5 justify-self-center type-[700_16px/20px]"
-        aria-label="BitChord, Home"
+        aria-label="Music, Home"
         onClick={(e) => {
           if (location.pathname === '/home') {
             e.preventDefault();
@@ -27,7 +27,7 @@ export function MobileTopBar() {
         }}
       >
         <LogoMark size={20} className="transition-colors duration-200 [color:var(--artist-icon,var(--systemPrimary))]" />
-        <span>BitChord</span>
+        <span>Music</span>
       </PrefetchLink>
       <span className="w-11" />
     </header>

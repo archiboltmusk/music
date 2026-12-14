@@ -1,10 +1,13 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("com.android.library")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
 
 kotlin {
     androidTarget {
@@ -16,6 +19,22 @@ kotlin {
     jvm {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
+    if (isMacHost) {
+        val xcf = XCFramework("BitChordShared")
+        listOf(
+            macosArm64(),
+            iosArm64(),
+            iosSimulatorArm64(),
+            watchosArm64(),
+        ).forEach { target ->
+            target.binaries.framework {
+                baseName = "BitChordShared"
+                isStatic = true
+                xcf.add(this)
+            }
         }
     }
 

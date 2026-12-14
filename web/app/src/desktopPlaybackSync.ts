@@ -3,9 +3,17 @@ import { fetchLastPlayedFromYouTube } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { desktop, type SavedPlayback } from '@/desktop';
 import { useYtAuth, ytAuthSnapshot } from '@/extension/useYtAuth';
+import { queryClient } from '@/lib/queryClient';
+import { useLyricsOverrides } from '@/lyrics/localOverrides';
+import { isGap, line, type Line } from '@/lyrics/model';
+import type { LyricsResult } from '@/lyrics/repository';
+import { applyOffsetToLines } from '@/lyrics/syncSynthesis';
+import { downloadTrackOffline } from '@/playback/download';
+import { initOfflineCache, isTrackOffline, useOfflineCache } from '@/playback/offlineCache';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
-import { getAudio, getPlayhead, isApplyingPrefetch, prefetchRestoredTrack, restoreLastPlayback, usePlayer } from '@/state/player';
+import { getAudio, getAudioPipelineRuntime, getPlayhead, isApplyingPrefetch, prefetchRestoredTrack, refreshHardwareAudioStatus, restoreLastPlayback, usePlayer } from '@/state/player';
+import { toast } from '@/state/toast';
 
 const SAVE_INTERVAL_MS = 5_000;
 const RESYNC_MIN_INTERVAL_MS = 5_000;
@@ -103,11 +111,43 @@ function capturePlaybackSnapshot(): SavedPlayback | null {
  *    launch and when returning from tray/background, updating the miniplayer
  *    and config/playback.json if a newer track was played on another device.
  */
+function getCachedLyricsLines(videoId: string): Line[] {
+  const overrides = useLyricsOverrides.getState();
+  const tapped = overrides.tapped[videoId];
+  const custom = overrides.custom[videoId];
+  let lines: Line[] = [];
+  let synced = false;
+
+  if (tapped && tapped.lines.length > 0) {
+    lines = tapped.lines.map((t) => line(t.timeMs, t.text));
+    synced = true;
+  } else if (custom) {
+    lines = custom.lines;
+    synced = custom.synced;
+  } else {
+    const cached = queryClient.getQueriesData<LyricsResult | null>({ queryKey: ['lyrics', videoId] });
+    for (const [, data] of cached) {
+      if (data && data.lines.length > 0) {
+        lines = data.lines;
+        synced = data.synced;
+        break;
+      }
+    }
+  }
+
+  const offsetMs = overrides.offsets[videoId] ?? 0;
+  if (offsetMs !== 0 && synced) {
+    lines = applyOffsetToLines(lines, offsetMs);
+  }
+  return lines;
+}
+
 export function useDesktopPlaybackSync(): void {
   const authStatus = useYtAuth();
   const authReady = authStatus.state !== 'checking';
   const signedIn = authStatus.state === 'ready' && authStatus.auth.signedIn;
   const activeId = signedIn ? (authStatus.auth.active?.id ?? null) : null;
+  const autoCachedIdsRef = useRef<Set<string>>(new Set());
 
   const syncedKeyRef = useRef<string | null>(null);
   const restoredVideoRef = useRef<string | null>(null);
@@ -116,6 +156,7 @@ export function useDesktopPlaybackSync(): void {
   const lastYtSyncAtRef = useRef<number>(0);
   const userInteractedRef = useRef(false);
   const localSavedRef = useRef<SavedPlayback | null>(null);
+  const lastTrayLyricRef = useRef<string | null>(null);
 
   const applyRestore = (choice: ResumeChoice, replace: boolean): boolean => {
     const previousRestored = restoredVideoRef.current;
@@ -200,8 +241,32 @@ export function useDesktopPlaybackSync(): void {
     });
 
     const timer = setInterval(() => {
-      if (usePlayer.getState().status === 'playing') push();
+      const playerState = usePlayer.getState();
+      if (playerState.status === 'playing') {
+        push();
+        const np = playerState.nowPlaying;
+        const playhead = getPlayhead();
+        const cacheState = useOfflineCache.getState();
+        if (
+          np &&
+          playhead &&
+          playhead.sec >= 12 &&
+          cacheState.autoCacheEnabled &&
+          cacheState.cacheLimitMb > 0 &&
+          !np.videoId.startsWith('local:') &&
+          !isTrackOffline(np.videoId) &&
+          !autoCachedIdsRef.current.has(np.videoId)
+        ) {
+          const entry = playerState.queue[playerState.index]?.track;
+          if (entry && entry.videoId === np.videoId) {
+            autoCachedIdsRef.current.add(np.videoId);
+            void downloadTrackOffline(entry);
+          }
+        }
+      }
     }, SAVE_INTERVAL_MS);
+
+    void initOfflineCache();
 
     const onHide = () => {
       if (document.visibilityState === 'hidden') saveNow();
@@ -222,19 +287,37 @@ export function useDesktopPlaybackSync(): void {
     };
   }, []);
 
-  // Windows taskbar thumbnail preview controls (Shuffle / Previous / Play-Pause / Next / Repeat).
+  // Windows taskbar thumbnail preview controls, macOS MediaPlayer Now Playing, deep links, and power saver.
   useEffect(() => {
     const playbackApi = desktop?.playback;
     if (!playbackApi?.updateThumbar || !playbackApi?.onThumbarAction) return;
 
     const pushThumbar = () => {
       const s = usePlayer.getState();
+      const playing = s.status === 'playing' || s.status === 'buffering';
       playbackApi.updateThumbar?.({
         hasTrack: s.nowPlaying !== null,
-        playing: s.status === 'playing' || s.status === 'buffering',
+        playing,
         hasNext: s.index + 1 < s.queue.length || s.repeat !== 'off' || (s.autoplay && s.index >= 0),
         shuffle: s.shuffle,
         repeat: s.repeat,
+      });
+      const playhead = getPlayhead();
+      const rt = getAudioPipelineRuntime();
+      playbackApi.updateNowPlaying?.({
+        title: s.nowPlaying?.title ?? null,
+        artist: s.nowPlaying?.artist ?? null,
+        artworkUrl: s.nowPlaying?.artworkUrl ?? null,
+        durationSec: s.nowPlaying?.durationSec ?? 0,
+        positionSec: playhead?.sec ?? 0,
+        playing,
+        playbackRate: s.playbackSpeed,
+        format: s.nowPlaying?.format ?? null,
+        outputDevice: rt.hardwareDeviceName,
+        sampleRateHz: rt.hardwareSampleRateHz,
+        mood: s.mood,
+        automix: s.automix,
+        lyricLine: lastTrayLyricRef.current,
       });
     };
 
@@ -242,12 +325,17 @@ export function useDesktopPlaybackSync(): void {
     const unsubPlayer = usePlayer.subscribe((s, prev) => {
       if (
         (s.nowPlaying !== null) !== (prev.nowPlaying !== null) ||
+        s.nowPlaying?.videoId !== prev.nowPlaying?.videoId ||
+        s.nowPlaying?.format !== prev.nowPlaying?.format ||
+        s.nowPlaying?.streamInfo !== prev.nowPlaying?.streamInfo ||
         s.status !== prev.status ||
         s.index !== prev.index ||
         s.queue.length !== prev.queue.length ||
         s.repeat !== prev.repeat ||
         s.shuffle !== prev.shuffle ||
-        s.autoplay !== prev.autoplay
+        s.autoplay !== prev.autoplay ||
+        s.mood !== prev.mood ||
+        s.automix !== prev.automix
       ) {
         pushThumbar();
       }
@@ -262,9 +350,110 @@ export function useDesktopPlaybackSync(): void {
       else if (action === 'cycleRepeat') cycleRepeat();
     });
 
+    const unsubSeek = playbackApi.onRemoteSeek?.((positionSec) => {
+      usePlayer.getState().seek(positionSec);
+    });
+
+    const unsubDeepLink = desktop?.deepLinks?.onAction((action) => {
+      const player = usePlayer.getState();
+      if (action.type === 'togglePlay') player.togglePlay();
+      else if (action.type === 'next') player.next();
+      else if (action.type === 'previous') player.previous();
+      else if (action.type === 'toggleAutomix') player.setAutomix(!player.automix);
+      else if (action.type === 'toggleBitPerfect') {
+        const nextVal = !player.bitPerfectMode;
+        player.setBitPerfectMode(nextVal);
+        toast(nextVal ? 'Bit-Perfect Direct Mode: On' : 'Bit-Perfect Direct Mode: Off');
+      } else if (action.type === 'toggleLike') {
+        const likeBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label*="Like" i], button[aria-label*="Unlike" i], button[aria-label*="Favorite" i]',
+        );
+        likeBtn?.click();
+      } else if (action.type === 'refreshAudioDevice') void refreshHardwareAudioStatus();
+      else if (action.type === 'lastfmAuthToken' && action.value) {
+        void import('@/playback/scrobbling').then(async ({ lastfmGetWebSession, useScrobbling }) => {
+          const sc = useScrobbling.getState();
+          if (!sc.lastfmApiKey || !sc.lastfmApiSecret) {
+            toast('Enter your Last.fm API Key and Secret in Settings first');
+            return;
+          }
+          try {
+            const session = await lastfmGetWebSession(sc.lastfmApiKey, sc.lastfmApiSecret, action.value!);
+            sc.setLastfmCredentials({ lastfmSessionKey: session.key, lastfmUsername: session.name });
+            sc.setLastfmEnabled(true);
+            toast(`Connected Last.fm as ${session.name}`);
+          } catch (err) {
+            toast(err instanceof Error ? err.message : 'Last.fm web sign-in failed');
+          }
+        });
+      } else if (action.type === 'setMood' && action.value) {
+        player.setMood(action.value as typeof player.mood);
+      } else if (action.type === 'search' && action.value) {
+        window.history.pushState({}, '', `/search?q=${encodeURIComponent(action.value)}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      } else if (action.type === 'quickSearch') {
+        if (window.location.pathname !== '/search') {
+          window.history.pushState({}, '', '/search');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+        window.setTimeout(() => {
+          const input = document.querySelector<HTMLInputElement>(
+            'input[type="search"], input[placeholder*="Search" i], input[aria-label*="Search" i]',
+          );
+          input?.focus();
+          input?.select();
+        }, 60);
+      }
+    });
+
+    const pushOverlay = () => {
+      const updateOverlay = desktop?.lyrics?.updateOverlay;
+      if (!updateOverlay) return;
+      const s = usePlayer.getState();
+      const np = s.nowPlaying;
+      const playing = s.status === 'playing' || s.status === 'buffering';
+      if (!np) {
+        updateOverlay({ title: null, artist: null, currentLine: null, nextLine: null, playing: false });
+        return;
+      }
+      const lines = getCachedLyricsLines(np.videoId).filter((l) => !isGap(l) && l.text.trim());
+      const posMs = Math.max(0, (getPlayhead()?.sec ?? 0) * 1000);
+      let activeIdx = -1;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i]!.timeMs <= posMs) activeIdx = i;
+        else break;
+      }
+      const currentLine = activeIdx >= 0 ? lines[activeIdx]!.text : (lines[0]?.text ?? null);
+      const nextLine = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1]!.text : (activeIdx < 0 && lines.length > 1 ? lines[1]!.text : null);
+      if (currentLine !== lastTrayLyricRef.current) {
+        lastTrayLyricRef.current = currentLine;
+        pushThumbar();
+      }
+      updateOverlay({
+        title: np.title,
+        artist: np.artist,
+        currentLine,
+        nextLine,
+        playing,
+      });
+    };
+    pushOverlay();
+    const overlayTimer = setInterval(pushOverlay, 300);
+
+    const applyPowerState = (state: { onBattery: boolean; hidden: boolean } | null | undefined) => {
+      if (!state) return;
+      document.documentElement.dataset.powerSaver = state.onBattery && state.hidden ? '1' : '0';
+    };
+    void desktop?.power?.state().then(applyPowerState).catch(() => {});
+    const unsubPower = desktop?.power?.onChange(applyPowerState);
+
     return () => {
+      clearInterval(overlayTimer);
       unsubPlayer();
       unsubAction();
+      unsubSeek?.();
+      unsubDeepLink?.();
+      unsubPower?.();
     };
   }, []);
 

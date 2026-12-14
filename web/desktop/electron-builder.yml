@@ -1,9 +1,9 @@
 # BitChord desktop: Windows (NSIS installer), macOS (DMG, Apple silicon and
 # Intel) and Linux (AppImage and .deb). Built in CI by
 # .github/workflows/desktop.yml, one runner per OS.
-appId: in.bitchord.desktop
-productName: BitChord
-copyright: Copyright © Kushagra Singh
+appId: com.archiboltmusk.music
+productName: Music
+copyright: Copyright © archiboltmusk
 directories:
   output: release
   buildResources: build
@@ -17,7 +17,7 @@ files:
   - package.json
 asar: true
 asarUnpack:
-  - out/BitChordAudioHelper
+  - out/MusicAudioHelper
 npmRebuild: false
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 
@@ -36,6 +36,10 @@ mac:
   target:
     - target: dmg
       arch: [arm64, x64]
+  protocols:
+    - name: Music
+      schemes:
+        - music
   # No Apple Developer ID yet: ad-hoc signed, so Apple silicon runs it, but
   # Gatekeeper asks the user to allow it once (README).
   identity: '-'

@@ -41,14 +41,26 @@ interface OfflineDB extends DBSchema {
 export const CACHE_LIMIT_CHOICES = [0, 500, 1024, 2048, 5120] as const;
 
 const LIMIT_KEY = 'bitchord:offline-limit';
+const AUTO_CACHE_KEY = 'bitchord:auto-cache';
 
 function loadLimitMb(): number {
   try {
-    if (typeof localStorage === 'undefined') return 0;
-    const raw = Number(localStorage.getItem(LIMIT_KEY) ?? '0');
-    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    if (typeof localStorage === 'undefined') return 2048;
+    const raw = localStorage.getItem(LIMIT_KEY);
+    if (raw === null) return 2048;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 2048;
   } catch {
-    return 0;
+    return 2048;
+  }
+}
+
+function loadAutoCache(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    return localStorage.getItem(AUTO_CACHE_KEY) !== '0';
+  } catch {
+    return true;
   }
 }
 
@@ -58,6 +70,7 @@ interface OfflineCacheState {
   collections: Record<string, OfflineCollection>;
   syncing: Record<string, OfflineSyncProgress>;
   cacheLimitMb: number;
+  autoCacheEnabled: boolean;
 }
 
 export const useOfflineCache = create<OfflineCacheState>()(() => ({
@@ -66,6 +79,7 @@ export const useOfflineCache = create<OfflineCacheState>()(() => ({
   collections: {},
   syncing: {},
   cacheLimitMb: loadLimitMb(),
+  autoCacheEnabled: loadAutoCache(),
 }));
 
 export function selectTracksToEvict(
@@ -104,6 +118,13 @@ export async function setCacheLimitMb(mb: number): Promise<void> {
   }
   useOfflineCache.setState({ cacheLimitMb: next });
   await enforceCacheLimit(0);
+}
+
+export function setAutoCacheEnabled(enabled: boolean): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(AUTO_CACHE_KEY, enabled ? '1' : '0');
+  }
+  useOfflineCache.setState({ autoCacheEnabled: enabled });
 }
 
 let dbPromise: Promise<IDBPDatabase<OfflineDB>> | null = null;

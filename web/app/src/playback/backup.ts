@@ -203,3 +203,155 @@ export async function importBackupJson(
     eventsAdded,
   };
 }
+
+export async function importScrobbleHistoryJson(raw: string): Promise<{ imported: number; skipped: number }> {
+  const items: Array<Record<string, unknown>> = [];
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('Empty history file');
+
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === 'object') items.push(item as Record<string, unknown>);
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      const lbPayload = (obj.payload as { listens?: unknown[] } | undefined)?.listens;
+      const lfmTracks =
+        (obj.recenttracks as { track?: unknown[] } | undefined)?.track ??
+        (Array.isArray(obj.tracks) ? obj.tracks : undefined) ??
+        (Array.isArray(obj.listens) ? obj.listens : undefined);
+      for (const item of lbPayload ?? lfmTracks ?? []) {
+        if (item && typeof item === 'object') items.push(item as Record<string, unknown>);
+      }
+    }
+  } catch {
+    for (const line of trimmed.split(/\r?\n/)) {
+      const l = line.trim();
+      if (!l) continue;
+      try {
+        const obj = JSON.parse(l) as unknown;
+        if (obj && typeof obj === 'object') items.push(obj as Record<string, unknown>);
+      } catch {
+        // Skip malformed NDJSON lines.
+      }
+    }
+  }
+
+  if (!items.length) throw new Error('No ListenBrainz or Last.fm scrobble entries found');
+
+  const events: PlayEvent[] = [];
+  for (const item of items) {
+    const meta = item.track_metadata as
+      | {
+          track_name?: string;
+          artist_name?: string;
+          release_name?: string;
+          additional_info?: { duration_ms?: number };
+        }
+      | undefined;
+
+    let title = '';
+    let artist = '';
+    let album: string | null = null;
+    let durationSec = 180;
+    let startedAtMs = Date.now();
+
+    if (meta?.track_name && meta?.artist_name) {
+      title = meta.track_name.trim();
+      artist = meta.artist_name.trim();
+      album = meta.release_name?.trim() || null;
+      if (meta.additional_info?.duration_ms && Number.isFinite(meta.additional_info.duration_ms)) {
+        durationSec = Math.max(30, Math.round(meta.additional_info.duration_ms / 1000));
+      }
+      if (typeof item.listened_at === 'number' && Number.isFinite(item.listened_at)) {
+        startedAtMs = item.listened_at * 1000;
+      }
+    } else {
+      const name = typeof item.name === 'string' ? item.name.trim() : typeof item.track === 'string' ? item.track.trim() : '';
+      const rawArtist = item.artist as string | { '#text'?: string; name?: string } | undefined;
+      const artistName =
+        typeof rawArtist === 'string'
+          ? rawArtist.trim()
+          : (rawArtist?.['#text'] ?? rawArtist?.name ?? '').trim();
+      if (!name || !artistName) continue;
+      title = name;
+      artist = artistName;
+      const rawAlbum = item.album as string | { '#text'?: string; name?: string } | undefined;
+      album =
+        typeof rawAlbum === 'string'
+          ? rawAlbum.trim() || null
+          : (rawAlbum?.['#text'] ?? rawAlbum?.name ?? '').trim() || null;
+      const uts = Number((item.date as { uts?: string | number } | undefined)?.uts ?? item.uts ?? item.timestamp);
+      if (Number.isFinite(uts) && uts > 0) {
+        startedAtMs = uts > 1e12 ? uts : uts * 1000;
+      }
+    }
+
+    if (!title || !artist) continue;
+    const d = new Date(startedAtMs);
+    events.push({
+      videoId: `hist:${artist.toLowerCase()}:${title.toLowerCase()}`,
+      title,
+      artist,
+      album,
+      artworkUrl: null,
+      listenedSec: durationSec,
+      startedAt: startedAtMs,
+      hour: d.getHours(),
+    });
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  if (typeof indexedDB !== 'undefined') {
+    const db = await openDB('bitchord-stats', 1, {
+      upgrade(u) {
+        if (!u.objectStoreNames.contains('events')) {
+          u.createObjectStore('events', { keyPath: 'id', autoIncrement: true });
+        }
+      },
+    });
+    const existing = (await db.getAll('events')) as PlayEvent[];
+    const seen = new Set(existing.map((e) => `${e.startedAt}:${e.videoId}`));
+    const tx = db.transaction('events', 'readwrite');
+    for (const ev of events) {
+      const key = `${ev.startedAt}:${ev.videoId}`;
+      if (seen.has(key)) {
+        skipped++;
+        continue;
+      }
+      seen.add(key);
+      await tx.store.add(ev);
+      imported++;
+    }
+    await tx.done;
+
+    const { useListeningStats } = await import('./listeningStats');
+    const refreshed = (await db.getAll('events')) as PlayEvent[];
+    useListeningStats.setState({ initialized: true, events: refreshed });
+  }
+
+  const { recordMoodFeedback } = await import('./mood/moodEngine');
+  const recentSample = events.slice(-50);
+  for (const ev of recentSample) {
+    recordMoodFeedback(
+      {
+        videoId: ev.videoId,
+        title: ev.title,
+        artists: [{ name: ev.artist, id: null }],
+        album: ev.album ? { name: ev.album, id: null } : null,
+        durationSec: ev.listenedSec,
+        explicit: false,
+        thumbnail: null,
+        index: null,
+        plays: null,
+      },
+      'complete',
+      new Date(ev.startedAt),
+    );
+  }
+
+  return { imported, skipped };
+}

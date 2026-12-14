@@ -12,7 +12,7 @@ export interface StreamProbeResult {
 }
 
 const MIN_AUDIO_BYTES = 150_000;
-const PROBE_TIMEOUT_MS = 6_000;
+const PROBE_TIMEOUT_MS = 2_500;
 
 export function parseTotalBytes(contentRange: string | null, contentLength: string | null, status: number): number | null {
   if (contentRange) {

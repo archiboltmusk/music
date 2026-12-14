@@ -20,6 +20,7 @@ import type { LoopDeck } from './loopDeck';
 import {
   findActiveAudioBounds,
   IN_REGION_SEC,
+  IN_SEARCH_SEC,
   mixBeatPhaseAt,
   mixPositionAt,
   OUT_REGION_SEC,
@@ -593,7 +594,16 @@ export class AutoDJ {
       const inBounds = findActiveAudioBounds(inRegion);
       this.trimBounds = { key, outTrimEndSec: outBounds.endSec, inTrimStartSec: inBounds.startSec };
       const pos = this.host.front().expectedTrackTime ?? 0;
-      const plan = planLoopMix(outGrid, outRegion, next, inRegion, pos + LOOP_SETUP_SEC, { out: outSung, in: inSung }, 0.12);
+      const plan = planLoopMix(
+        outGrid,
+        outRegion,
+        next,
+        inRegion,
+        pos + LOOP_SETUP_SEC,
+        { out: outSung, in: inSung },
+        0.12,
+        this.outroMode === 'club-mix' ? IN_SEARCH_SEC : 16,
+      );
       if (!plan) return;
       const [outDeck, inDeck] = this.loopDecks;
       await outDeck.load(cur.fileKey, outRegion);

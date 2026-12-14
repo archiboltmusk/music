@@ -35,10 +35,10 @@ const STREAM_TTL_MS = 5 * 60_000;
 const MAX_RETRIES = 2;
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 8000;
-/** The main process gives an addon 45 s; this waits a little longer for its answer. */
-const CALL_TIMEOUT_MS = 50_000;
-/** Circuit breaker: after 3 consecutive 5xx/timeout failures, trip a 5-minute cooldown. */
-const CIRCUIT_FAILURE_THRESHOLD = 3;
+/** The main process gives an addon 45 s; cap renderer wait at 15 s so hung addons fail fast. */
+const CALL_TIMEOUT_MS = 15_000;
+/** Circuit breaker: after 2 consecutive 5xx/timeout failures, trip a 5-minute cooldown. */
+const CIRCUIT_FAILURE_THRESHOLD = 2;
 const CIRCUIT_COOLDOWN_MS = 5 * 60_000;
 const LATENCY_WINDOW = 8;
 /** An ordinary word, so a working addon usually answers with rows (AddonClient.PROBE_QUERY). */
@@ -149,6 +149,8 @@ export class AddonClient {
   private halfOpenInFlight = false;
   private lastError: string | null = null;
   private readonly latencies: number[] = [];
+  private inFlight = 0;
+  private readonly waitQueue: Array<() => void> = [];
 
   /** [pickedQuality]: the `quality` value chosen for this addon, or null for its first option. */
   constructor(
@@ -255,6 +257,16 @@ export class AddonClient {
     }
     if (isHalfOpenProbe) this.halfOpenInFlight = true;
 
+    if (this.inFlight >= 2) {
+      await new Promise<void>((resolve) => this.waitQueue.push(resolve));
+    }
+    this.inFlight += 1;
+    const releaseSlot = () => {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+      const next = this.waitQueue.shift();
+      if (next) next();
+    };
+
     const recordSuccess = (elapsedMs: number) => {
       this.consecutiveFailures = 0;
       this.cooldownUntil = 0;
@@ -274,6 +286,7 @@ export class AddonClient {
       }
     };
 
+    try {
     for (let attempt = 0; ; attempt++) {
       const wait = this.quietUntil - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -330,6 +343,9 @@ export class AddonClient {
       const stated = Number(response.headers['retry-after']) * 1000;
       const backoff = Math.min(BACKOFF_CAP_MS, Math.max(BACKOFF_BASE_MS, Number.isFinite(stated) && stated > 0 ? stated : BACKOFF_BASE_MS << attempt));
       this.quietUntil = Date.now() + backoff;
+    }
+    } finally {
+      releaseSlot();
     }
   }
 

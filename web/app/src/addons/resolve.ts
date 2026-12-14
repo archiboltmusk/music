@@ -1,5 +1,5 @@
 import { config } from '@/config';
-import { queries, ranked, sharesArtist, withinSeconds, type MatchTarget } from '@/data/match/trackMatcher';
+import { queries, ranked, searchableTitle, sharesArtist, withinSeconds, type MatchTarget } from '@/data/match/trackMatcher';
 import { trackLog } from '@/playback/trackLog';
 import { AddonNotFound } from './client';
 import { formatOf, isBetter, isLossless, qualityTier, statesNothingLossy, summary, unplayable, type StreamFormat } from './format';
@@ -280,11 +280,15 @@ async function matchAndStream(
   void client.manifest().then((m) => recordPolicy(source.id, m), () => {});
   let sawDurationMismatch = false;
   let lastStreamFailure: string | null = null;
-  for (const query of queries(target)) {
+  const cleanTitle = searchableTitle(target.title, target.artist ?? '') || target.title;
+  const queryList = queries(target);
+  for (let qi = 0; qi < queryList.length; qi++) {
+    const query = queryList[qi]!;
     if (signal?.aborted) return null;
     let found: AddonTrack[];
     try {
-      found = await client.search(query, target.title, target.artist ?? '');
+      const titleHint = qi > 0 && cleanTitle !== target.title ? cleanTitle : target.title;
+      found = await client.search(query, titleHint, target.artist ?? '');
     } catch (error) {
       const msg = describe(error);
       trackLog.w(`${name}: search failed: ${msg}`);
@@ -348,9 +352,9 @@ async function matchAndStream(
 }
 
 const ADDON_RACE_TIMEOUT_MS = 10_000;
-const FAST_LOSSLESS_GRACE_MS = 700;
+const FAST_LOSSLESS_GRACE_MS = 450;
 const HI_RES_GRACE_MS = 1_500;
-const FAST_LOSSY_GRACE_MS = 1_600;
+const FAST_LOSSY_GRACE_MS = 1_200;
 const DIRECT_LOSSY_GRACE_MS = 3_500;
 
 const isHiResStream = (f: StreamFormat) => (f.bitDepth ?? 0) >= 24 || (f.sampleRateHz ?? 0) > 48_000;
@@ -359,8 +363,35 @@ const isHiResCapable = (s: AddonConfig) =>
     `${addonName(s)} ${s.pickedQuality ?? ''} ${s.qualityOptions.map((o) => `${o.value} ${o.label}`).join(' ')}`,
   );
 
+const HIT_CACHE_KEY = 'bitchord:addon-hit-cache';
+const HIT_STATS_KEY = 'bitchord:addon-stats';
+
+function loadPersistedMap<V>(key: string): Map<string, V> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    if (!raw) return new Map();
+    const parsed = JSON.parse(raw) as Array<[string, V]>;
+    return Array.isArray(parsed) ? new Map(parsed) : new Map();
+  } catch {
+    return new Map();
+  }
+}
+
+function savePersistedMap<V>(key: string, map: Map<string, V>, maxEntries: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const entries = [...map.entries()].slice(-maxEntries);
+    localStorage.setItem(key, JSON.stringify(entries));
+  } catch {
+    // Ignore quota/private-mode storage errors.
+  }
+}
+
 /** Remembers which addon recently delivered a lossless hit for a given ISRC or track key. */
-const hitCache = new Map<string, string>();
+const hitCache = loadPersistedMap<string>(HIT_CACHE_KEY);
+/** Tracks per-addon hit/miss counts so reliable, fast addons lead future races. */
+const addonHitStats = loadPersistedMap<{ hits: number; misses: number }>(HIT_STATS_KEY);
+
 function hitCacheKey(target: MatchTarget): string {
   const isrc = target.isrc?.trim().toUpperCase();
   if (isrc) return `isrc:${isrc}`;
@@ -375,7 +406,7 @@ function isIndicTarget(target: MatchTarget): boolean {
 /**
  * Dynamically orders enabled addons for [target] using:
  * 1) Recent lossless hit cache for this ISRC/track
- * 2) Circuit health & live average latency (`getCircuitSnapshot()`)
+ * 2) Circuit health, live average latency, and session hit/miss rate
  * 3) Regional/Indic catalog affinity
  */
 function adaptiveOrder(sources: AddonConfig[], target: MatchTarget): AddonConfig[] {
@@ -389,7 +420,11 @@ function adaptiveOrder(sources: AddonConfig[], target: MatchTarget): AddonConfig
     if (snap.state === 'open') score -= 500;
     else if (snap.state === 'half-open') score -= 120;
     if (snap.avgLatencyMs !== null) {
-      score += Math.max(-80, Math.round(40 - snap.avgLatencyMs / 40));
+      score += Math.max(-90, Math.round(55 - snap.avgLatencyMs / 30));
+    }
+    const stats = addonHitStats.get(source.id);
+    if (stats) {
+      score += Math.max(-45, Math.min(75, stats.hits * 15 - stats.misses * 6));
     }
     const picked = (source.pickedQuality ?? source.qualityOptions[0]?.value ?? '').toLowerCase();
     const isLosslessConfigured =
@@ -504,9 +539,17 @@ export async function addonStreamFor(
             },
         ),
       };
+      for (const attempt of attempts.values()) {
+        const prev = addonHitStats.get(attempt.configId) ?? { hits: 0, misses: 0 };
+        if (attempt.status === 'hit') prev.hits += 1;
+        else if (attempt.status === 'miss' || attempt.status === 'duration_mismatch') prev.misses += 1;
+        addonHitStats.set(attempt.configId, prev);
+      }
+      if (attempts.size > 0) savePersistedMap(HIT_STATS_KEY, addonHitStats, 32);
       if (result && !result.belowRequest) {
         if (hitCache.size > 512) hitCache.clear();
         hitCache.set(hitCacheKey(target), result.configId);
+        savePersistedMap(HIT_CACHE_KEY, hitCache, 512);
       }
       resolve(result);
     };
@@ -514,6 +557,10 @@ export async function addonStreamFor(
     const evaluate = () => {
       if (settled) return;
       const bestSoFar = pickBest(answers);
+      if (bestSoFar && !bestSoFar.belowRequest && isHiResStream(bestSoFar.format)) {
+        finish(bestSoFar);
+        return;
+      }
       const hiResPending = sources.some((s, idx) => answers[idx] === undefined && isHiResCapable(s));
       for (let i = 0; i < answers.length; i++) {
         const answer = answers[i];

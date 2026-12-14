@@ -1,10 +1,12 @@
-import { Check, ClipboardPaste, ExternalLink, FileUp, Maximize2, Music2, RotateCcw, Search, Sparkles } from 'lucide-react';
+import { Check, ClipboardPaste, ExternalLink, FileUp, Globe, Loader2, Maximize2, Music2, RotateCcw, Search, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { albumHref } from '@/components/music/links';
+import { desktop } from '@/desktop';
 import { useLyricsOverrides } from '@/lyrics/localOverrides';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
 import { useLyricsUi } from '@/lyrics/useLyrics';
 import { getAudioAnalyser, usePlayer } from '@/state/player';
+import { toast } from '@/state/toast';
 import { useUi } from '@/state/ui';
 import { PageLink, pageLink } from './Lcd';
 import { albumPageFor } from './nowPlayingLinks';
@@ -121,6 +123,7 @@ export function NoLyricsView({
   const [pasteError, setPasteError] = useState('');
   const [qTitle, setQTitle] = useState('');
   const [qArtist, setQArtist] = useState('');
+  const [fetchingWeb, setFetchingWeb] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const title = nowPlaying?.title ?? '';
@@ -176,6 +179,30 @@ export function NoLyricsView({
   const handleWebSearch = () => {
     const q = `${qTitle || title} ${qArtist || artist} lyrics`.trim();
     window.open(`https://www.google.com/search?q=${encodeURIComponent(q)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleFetchWebLyrics = async () => {
+    const fetchWeb = desktop?.lyrics?.fetchWeb;
+    if (!fetchWeb || fetchingWeb) return;
+    setFetchingWeb(true);
+    try {
+      const res = await fetchWeb(qTitle || title, qArtist || artist);
+      if (!res.ok || !res.lines) {
+        toast(res.error || 'Could not extract lyrics from web');
+        return;
+      }
+      const saved = saveCustomLyrics(videoId, res.lines, durationMs);
+      if (saved) {
+        toast(`Imported & synced lyrics from ${res.sourceName ?? 'Web'}`);
+        setMode('idle');
+      } else {
+        toast('Fetched text could not be parsed as lyrics');
+      }
+    } catch {
+      toast('Web lyrics lookup failed');
+    } finally {
+      setFetchingWeb(false);
+    }
   };
 
   const cardSurface = light
@@ -247,6 +274,17 @@ export function NoLyricsView({
           >
             <RotateCcw size={13} />
             Best available
+          </button>
+        )}
+        {desktop?.lyrics?.fetchWeb && !instrumental && (
+          <button
+            type="button"
+            className={pillBtn}
+            disabled={fetchingWeb}
+            onClick={() => void handleFetchWebLyrics()}
+          >
+            {fetchingWeb ? <Loader2 size={13} className="animate-spin" /> : <Globe size={13} />}
+            {fetchingWeb ? 'Fetching…' : 'Fetch from Web'}
           </button>
         )}
         <button

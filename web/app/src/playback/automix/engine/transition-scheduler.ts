@@ -159,7 +159,8 @@ export function scheduleTransition(req: TransitionRequest): TransitionPlan {
   const durationSec = effBars * BEATS_PER_BAR * (60 / effectiveFromBpm);
 
   // --- incoming mix-in point (track time) ---
-  const introEnd = Math.max(effectiveInStart, toAnalysis.introEndSec ?? 0);
+  const rawIntro = Math.max(effectiveInStart, toAnalysis.introEndSec ?? 0);
+  const introEnd = req.outroMode === 'club-mix' ? rawIntro : Math.min(rawIntro, effectiveInStart + 8);
   const fullEnergyPhrase = phraseAtOrAfter(toGrid, Math.max(introEnd, toGrid.downbeatSec));
   let mixInTrackTime = fullEnergyPhrase - durationSec * rate;
   const minInStart = Math.max(toGrid.downbeatSec, effectiveInStart);
@@ -403,7 +404,9 @@ function scheduleFallback(req: TransitionRequest, earliest: number, reason: stri
       : 6
     : 12;
   const t0 = earliest;
-  const mixInTrackTime = Math.max(req.inTrimStartSec ?? 0, toAnalysis.introEndSec ?? 0);
+  const effectiveInStart = Math.max(0, req.inTrimStartSec ?? 0);
+  const rawIn = Math.max(effectiveInStart, toAnalysis.introEndSec ?? 0);
+  const mixInTrackTime = req.outroMode === 'club-mix' ? rawIn : Math.min(rawIn, effectiveInStart + 8);
   to.playAt({ ctxTime: t0, trackTime: mixInTrackTime, rate: 1 });
   from.pauseAt(t0 + durationSec + 0.05);
   applyEqualPowerCross(from.gain.gain, to.gain.gain, t0, durationSec);

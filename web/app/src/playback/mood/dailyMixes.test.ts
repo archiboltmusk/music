@@ -45,4 +45,45 @@ describe('dailyMixes', () => {
     const blended = interleaveBlendTracks(own, friend);
     expect(blended.map((t) => t.videoId)).toEqual(['a1', 'b1', 'shared', 'a2', 'b2']);
   });
+
+  it('clusters rich listening history (>=12 events) into Taste-Persona mixes', () => {
+    const events: PlayEvent[] = [
+      ...Array.from({ length: 4 }, (_, i) => ({
+        videoId: `drv_${i}`,
+        title: `Workout Gym Banger ${i}`,
+        artist: `Driver ${i}`,
+        album: null,
+        artworkUrl: null,
+        listenedSec: 220,
+        startedAt: Date.now() - i * 1000,
+        hour: 15,
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        videoId: `aco_${i}`,
+        title: `Sad Acoustic Night ${i}`,
+        artist: `Acoustic ${i}`,
+        album: null,
+        artworkUrl: null,
+        listenedSec: 240,
+        startedAt: Date.now() - (i + 10) * 1000,
+        hour: 23,
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        videoId: `chl_${i}`,
+        title: `Melodic Groove ${i}`,
+        artist: `Chill ${i}`,
+        album: null,
+        artworkUrl: null,
+        listenedSec: 210,
+        startedAt: Date.now() - (i + 20) * 1000,
+        hour: 18,
+      })),
+    ];
+
+    const mixes = buildDailyMixes(events, [track('fb1'), track('fb2')]);
+    const personaIds = mixes.filter((m) => m.id.startsWith('persona:')).map((m) => m.id);
+    expect(personaIds).toContain('persona:driving');
+    expect(personaIds).toContain('persona:acoustic');
+    expect(personaIds.length).toBeGreaterThanOrEqual(2);
+  });
 });

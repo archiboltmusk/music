@@ -77,15 +77,15 @@ const sumLines = [
 ];
 
 if (process.platform === 'darwin') {
-  const swiftSrc = `${root}native/BitChordAudioHelper.swift`;
-  const helperOut = `${root}out/BitChordAudioHelper`;
+  const swiftSrc = `${root}native/MusicAudioHelper.swift`;
+  const helperOut = `${root}out/MusicAudioHelper`;
   if (existsSync(swiftSrc)) {
     mkdirSync(`${root}out`, { recursive: true });
-    execFileSync('swiftc', ['-O', swiftSrc, '-o', helperOut, '-framework', 'CoreAudio', '-framework', 'Foundation'], {
+    execFileSync('swiftc', ['-O', swiftSrc, '-o', helperOut, '-framework', 'AppKit', '-framework', 'CoreAudio', '-framework', 'AVFoundation', '-framework', 'MediaPlayer', '-framework', 'Foundation'], {
       stdio: 'inherit',
     });
-    sumLines.push(`${sha256Of(helperOut)}  out/BitChordAudioHelper`);
-    console.log('out/BitChordAudioHelper built');
+    sumLines.push(`${sha256Of(helperOut)}  out/MusicAudioHelper`);
+    console.log('out/MusicAudioHelper built');
   }
 }
 

@@ -155,6 +155,7 @@ export function planLoopMix(
   earliestOutSec: number,
   sung: { out?: SungSpans | null; in?: SungSpans | null } = {},
   maxBpmRatio = Infinity,
+  maxInSearchSec = IN_SEARCH_SEC,
 ): LoopMixPlan | null {
   if (!out.beatIntervalSec || out.firstDownbeatSec === null || !out.bpm) return null;
   if (!inn.beatIntervalSec || inn.firstDownbeatSec === null || !inn.bpm) return null;
@@ -181,7 +182,7 @@ export function planLoopMix(
   if (outPick === null) return null;
 
   // incoming: the earliest instrumental loop in its opening after any leading silence
-  const inEnd = Math.min(IN_SEARCH_SEC + LOOP_BARS * inBar, inRegion.duration - 20);
+  const inEnd = Math.min(maxInSearchSec + LOOP_BARS * inBar, inRegion.duration - 20);
   const inPick = firstClean(
     (bars) => loopsBetween(inn.headBeats, inn.firstDownbeatSec!, inBar, inBounds.startSec, inEnd, bars),
     inRegion,

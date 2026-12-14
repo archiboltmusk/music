@@ -1,4 +1,4 @@
-import type { AudioHardwareStatus, DetectedExtension } from '@bitchord/shared/bridge';
+import type { AudioHardwareStatus, AudioTransportType, BridgeEvent, DetectedExtension } from '@bitchord/shared/bridge';
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
 import { getBridge } from '@/extension/bridge';
@@ -84,9 +84,13 @@ export interface AudioPipelineRuntime {
   spectralStatus: SpectralStatus;
   hardwareSampleRateHz: number | null;
   hardwareDeviceName: string | null;
+  hardwareTransportType?: AudioTransportType | null;
+  isAirPods?: boolean;
   exclusiveModeActive: boolean;
   dspBypassed: boolean;
   bitPerfectMode: boolean;
+  nativePlaybackActive?: boolean;
+  nativeDecoder?: string | null;
 }
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'error';
@@ -152,6 +156,8 @@ interface Settings {
   autoSampleRateSwitch: boolean;
   /** Exclusive DAC Mode (macOS CoreAudio Hog Mode): bypasses system mixer when playing lossless audio. */
   exclusiveAudioMode: boolean;
+  /** Automatically apply Harman-target AutoEQ + Crossfeed when AirPods are connected (without overwriting custom EQ). */
+  autoAirPodsEq: boolean;
 }
 
 interface PlayerState extends Settings {
@@ -228,6 +234,7 @@ interface PlayerState extends Settings {
   setBitPerfectMode: (on: boolean) => void;
   setAutoSampleRateSwitch: (on: boolean) => void;
   setExclusiveAudioMode: (on: boolean) => void;
+  setAutoAirPodsEq: (on: boolean) => void;
 }
 
 // ---- Settings, kept across visits ---------------------------------------------------
@@ -247,17 +254,18 @@ const DEFAULT_SETTINGS: Settings = {
   volume: 1,
   muted: false,
   crossfadeSec: 0,
-  automix: false,
+  automix: true,
   automixBars: 16,
   automixOutroMode: 'smart',
   showNerdStats: false,
-  preferMusicOnly: false,
+  preferMusicOnly: true,
   playbackSpeed: 1,
   skipSilence: false,
   outputDeviceId: 'default',
   bitPerfectMode: false,
   autoSampleRateSwitch: true,
   exclusiveAudioMode: false,
+  autoAirPodsEq: true,
 };
 
 function loadSettings(): Settings {
@@ -300,6 +308,7 @@ function saveSettings(state: Settings) {
     bitPerfectMode,
     autoSampleRateSwitch,
     exclusiveAudioMode,
+    autoAirPodsEq,
   } = state;
   localStorage.setItem(
     SETTINGS_KEY,
@@ -334,6 +343,7 @@ function saveSettings(state: Settings) {
       bitPerfectMode,
       autoSampleRateSwitch,
       exclusiveAudioMode,
+      autoAirPodsEq,
     }),
   );
 }
@@ -389,6 +399,9 @@ export function revertToOriginal(): boolean {
  * underneath). The lyrics and the seek bars read this.
  */
 export function getPlayhead(): { sec: number; paused: boolean } | null {
+  if (nativePlaybackActive) {
+    return { sec: nativePositionSec, paused: !nativePlaying };
+  }
   const audio = getAudio();
   const { mixing, nowPlaying } = usePlayer.getState();
   if (mixing && graph && nowPlaying) {
@@ -403,22 +416,284 @@ export function getPlayhead(): { sec: number; paused: boolean } | null {
 let lastHardwareStatus: AudioHardwareStatus | null = null;
 let lastAppliedHardwareRate: { deviceId: string | number; hz: number } | null = null;
 
+function activeOutputDevice(): string {
+  return (lastHardwareStatus?.supported && lastHardwareStatus.deviceName) || usePlayer.getState().outputDeviceId;
+}
+let lastActiveDeviceName: string | null = null;
+let nativePlaybackActive = false;
+let nativePlaying = false;
+let nativePositionSec = 0;
+let nativeDecoder: string | null = null;
+let nativeEventSubscribed = false;
+
+interface DeviceAudioProfile {
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqBands: number[];
+  crossfeed: boolean;
+  spatialStage: boolean;
+  nightMode?: boolean;
+  bitPerfectMode?: boolean;
+  autoAirPodsEq?: boolean;
+  exclusiveAudioMode: boolean;
+  autoSampleRateSwitch: boolean;
+}
+
+const DEVICE_PROFILES_KEY = 'bitchord:device-profiles';
+
+function loadDeviceProfiles(): Record<string, DeviceAudioProfile> {
+  try {
+    return JSON.parse(localStorage.getItem(DEVICE_PROFILES_KEY) ?? '{}') as Record<string, DeviceAudioProfile>;
+  } catch {
+    return {};
+  }
+}
+
+function saveDeviceProfile(deviceName: string | null | undefined): void {
+  if (!deviceName) return;
+  const s = usePlayer.getState();
+  const profiles = loadDeviceProfiles();
+  profiles[deviceName] = {
+    eqEnabled: s.eqEnabled,
+    eqPreset: s.eqPreset,
+    eqBands: normalizeEqBands(s.eqBands),
+    crossfeed: s.crossfeed,
+    spatialStage: s.spatialStage,
+    nightMode: s.nightMode,
+    bitPerfectMode: s.bitPerfectMode,
+    autoAirPodsEq: s.autoAirPodsEq,
+    exclusiveAudioMode: s.exclusiveAudioMode,
+    autoSampleRateSwitch: s.autoSampleRateSwitch,
+  };
+  try {
+    localStorage.setItem(DEVICE_PROFILES_KEY, JSON.stringify(profiles));
+  } catch {
+    // Ignore quota errors.
+  }
+}
+
+function applyDeviceProfileIfSaved(deviceName: string | null | undefined): boolean {
+  if (!deviceName) return false;
+  const profile = loadDeviceProfiles()[deviceName];
+  if (!profile) return false;
+  const cur = usePlayer.getState();
+  usePlayer.setState({
+    eqEnabled: profile.eqEnabled,
+    eqPreset: profile.eqPreset,
+    eqBands: normalizeEqBands(profile.eqBands),
+    crossfeed: profile.crossfeed,
+    spatialStage: profile.spatialStage,
+    nightMode: profile.nightMode ?? cur.nightMode,
+    bitPerfectMode: profile.bitPerfectMode ?? cur.bitPerfectMode,
+    autoAirPodsEq: profile.autoAirPodsEq ?? cur.autoAirPodsEq,
+    exclusiveAudioMode: profile.exclusiveAudioMode,
+    autoSampleRateSwitch: profile.autoSampleRateSwitch,
+  });
+  syncAirPodsAutoEq(lastHardwareStatus);
+  syncAudioDsp();
+  syncAutomix();
+  applyPlaybackRate();
+  syncSkipSilence();
+  applyVolumes();
+  saveSettings(usePlayer.getState());
+  void syncExclusiveAudioMode(profile.exclusiveAudioMode);
+  return true;
+}
+
+function ensureNativePlaybackListener(): void {
+  if (nativeEventSubscribed || !hasAudioCapability()) return;
+  const bridge = getBridge();
+  if (!bridge) return;
+  nativeEventSubscribed = true;
+  bridge.subscribe((ev: BridgeEvent) => {
+    if (ev.event === 'audio.playbackState') {
+      const st = ev.data as { active?: boolean; playing?: boolean; positionSec?: number; decoder?: string };
+      nativePlaybackActive = Boolean(st?.active);
+      nativePlaying = Boolean(st?.playing);
+      if (typeof st?.positionSec === 'number' && Number.isFinite(st.positionSec)) {
+        nativePositionSec = st.positionSec;
+      }
+      nativeDecoder = st?.decoder ?? null;
+      const remaining = (usePlayer.getState().nowPlaying?.durationSec ?? 0) - nativePositionSec;
+      if (nativePlaying && remaining > 0) {
+        maybePrefetchNextLossless(remaining);
+      }
+    } else if (ev.event === 'audio.playbackEnded') {
+      nativePlaybackActive = false;
+      nativePlaying = false;
+      nativePositionSec = 0;
+      nativeDecoder = null;
+      void advance(true);
+    }
+  });
+}
+
+export async function playNativeTrack(
+  url: string,
+  opts?: { sampleRateHz?: number; startSec?: number; durationSec?: number },
+): Promise<boolean> {
+  if (!hasAudioCapability()) return false;
+  const bridge = getBridge();
+  if (!bridge) return false;
+  ensureNativePlaybackListener();
+  const s = usePlayer.getState();
+  try {
+    const st = await bridge.call('audio.playNative', {
+      url,
+      sampleRateHz: opts?.sampleRateHz,
+      startSec: opts?.startSec,
+      durationSec: opts?.durationSec,
+      volume: s.muted ? 0 : s.volume,
+      eqBands: s.eqBands,
+      eqEnabled: !s.bitPerfectMode && s.eqEnabled,
+    });
+    nativePlaybackActive = Boolean(st.active);
+    nativePlaying = Boolean(st.playing);
+    nativePositionSec = Number(st.positionSec ?? opts?.startSec ?? 0);
+    nativeDecoder = st.decoder ?? null;
+    return Boolean(st.active && !st.error);
+  } catch {
+    return false;
+  }
+}
+
+async function stopNativeTrack(): Promise<void> {
+  if (!nativePlaybackActive) return;
+  nativePlaybackActive = false;
+  nativePlaying = false;
+  nativePositionSec = 0;
+  nativeDecoder = null;
+  await getBridge()?.call('audio.stopNative', {}).catch(() => {});
+}
+
+async function pauseNativeTrack(): Promise<void> {
+  if (!nativePlaybackActive) return;
+  nativePlaying = false;
+  await getBridge()?.call('audio.pauseNative', {}).catch(() => {});
+}
+
+async function resumeNativeTrack(): Promise<void> {
+  if (!nativePlaybackActive) return;
+  nativePlaying = true;
+  await getBridge()?.call('audio.resumeNative', {}).catch(() => {});
+}
+
+async function seekNativeTrack(positionSec: number): Promise<void> {
+  if (!nativePlaybackActive) return;
+  nativePositionSec = positionSec;
+  await getBridge()?.call('audio.seekNative', { positionSec }).catch(() => {});
+}
+
+async function syncNativeEq(): Promise<void> {
+  if (!nativePlaybackActive) return;
+  const s = usePlayer.getState();
+  await getBridge()?.call('audio.setNativeEq', {
+    eqBands: s.eqBands,
+    eqEnabled: !s.bitPerfectMode && s.eqEnabled,
+  }).catch(() => {});
+}
+
+async function syncNativeVolume(): Promise<void> {
+  if (!nativePlaybackActive) return;
+  const s = usePlayer.getState();
+  await getBridge()?.call('audio.setNativeVolume', {
+    volume: s.muted ? 0 : s.volume,
+  }).catch(() => {});
+}
+
 function hasAudioCapability(): boolean {
   const detected = queryClient.getQueryData<DetectedExtension | null>(extensionQueryKey);
   return !!detected?.info.capabilities.includes('audio');
 }
 
-async function refreshHardwareAudioStatus(): Promise<AudioHardwareStatus | null> {
+let airPodsAutoApplied = false;
+
+function syncAirPodsAutoEq(status: AudioHardwareStatus | null): void {
+  const s = usePlayer.getState();
+  if (!s.autoAirPodsEq || s.bitPerfectMode) {
+    if (airPodsAutoApplied) {
+      airPodsAutoApplied = false;
+      usePlayer.setState({
+        eqEnabled: false,
+        eqPreset: 'flat',
+        eqBands: presetBandsFor('flat'),
+        crossfeed: false,
+      });
+      syncAudioDsp();
+    }
+    return;
+  }
+  if (status?.supported && status.isAirPods) {
+    const targetPreset: EqPresetId = /max/i.test(status.deviceName ?? '') ? 'airpods-max' : 'airpods-pro-2';
+    if ((!s.eqEnabled && s.eqPreset === 'flat') || airPodsAutoApplied) {
+      if (s.eqEnabled && s.eqPreset === targetPreset && s.crossfeed && airPodsAutoApplied) return;
+      airPodsAutoApplied = true;
+      usePlayer.setState({
+        eqEnabled: true,
+        eqPreset: targetPreset,
+        eqBands: presetBandsFor(targetPreset),
+        crossfeed: true,
+      });
+      syncAudioDsp();
+    }
+  } else if (airPodsAutoApplied) {
+    airPodsAutoApplied = false;
+    usePlayer.setState({
+      eqEnabled: false,
+      eqPreset: 'flat',
+      eqBands: presetBandsFor('flat'),
+      crossfeed: false,
+    });
+    syncAudioDsp();
+  }
+}
+
+export async function refreshHardwareAudioStatus(): Promise<AudioHardwareStatus | null> {
   if (!hasAudioCapability()) return null;
+  ensureNativePlaybackListener();
   const bridge = getBridge();
   if (!bridge) return null;
   try {
     const status = await bridge.call('audio.status', {});
     lastHardwareStatus = status;
+    const deviceChanged = status.supported && status.deviceName && status.deviceName !== lastActiveDeviceName;
+    if (deviceChanged) {
+      lastActiveDeviceName = status.deviceName;
+      if (!applyDeviceProfileIfSaved(status.deviceName)) {
+        syncAirPodsAutoEq(status);
+      }
+    } else {
+      syncAirPodsAutoEq(status);
+    }
     return status;
   } catch {
     return null;
   }
+}
+
+export function getActiveDeviceProfileInfo(): { deviceName: string | null; sampleRateHz: number | null; hasCustomProfile: boolean } {
+  const deviceName = lastHardwareStatus?.supported && lastHardwareStatus.deviceName ? lastHardwareStatus.deviceName : null;
+  const sampleRateHz = lastHardwareStatus?.supported ? lastHardwareStatus.nominalSampleRateHz : null;
+  const hasCustomProfile = Boolean(deviceName && loadDeviceProfiles()[deviceName]);
+  return { deviceName, sampleRateHz, hasCustomProfile };
+}
+
+export function resetDeviceProfile(deviceName: string): void {
+  const profiles = loadDeviceProfiles();
+  if (profiles[deviceName]) {
+    delete profiles[deviceName];
+    try {
+      localStorage.setItem(DEVICE_PROFILES_KEY, JSON.stringify(profiles));
+    } catch {
+      // Ignore quota errors.
+    }
+  }
+  syncAirPodsAutoEq(lastHardwareStatus);
+}
+
+function isWirelessAppleOrBluetooth(status: AudioHardwareStatus | null): boolean {
+  if (!status?.supported) return false;
+  return Boolean(status.isAirPods || status.isBluetooth || status.transportType === 'bluetooth' || status.transportType === 'airplay');
 }
 
 async function syncHardwareSampleRate(targetRateHz: number | null | undefined, isLossless: boolean): Promise<void> {
@@ -426,6 +701,7 @@ async function syncHardwareSampleRate(targetRateHz: number | null | undefined, i
   if (!hasAudioCapability()) return;
   if (!autoSampleRateSwitch && !bitPerfectMode) return;
   if (!isLossless || !targetRateHz || !Number.isFinite(targetRateHz) || targetRateHz <= 0) return;
+  if (isWirelessAppleOrBluetooth(lastHardwareStatus)) return;
   const bridge = getBridge();
   if (!bridge) return;
   const activeDeviceId = lastHardwareStatus?.deviceId ?? 'default';
@@ -455,6 +731,10 @@ async function syncHardwareSampleRate(targetRateHz: number | null | undefined, i
 
 async function syncExclusiveAudioMode(enabled: boolean): Promise<void> {
   if (!hasAudioCapability()) return;
+  if (enabled && isWirelessAppleOrBluetooth(lastHardwareStatus)) {
+    trackLog.i(`CoreAudio exclusive mode skipped for ${lastHardwareStatus?.deviceName ?? 'wireless output'}`);
+    return;
+  }
   const bridge = getBridge();
   if (!bridge) return;
   try {
@@ -512,9 +792,13 @@ export function getAudioPipelineRuntime(): AudioPipelineRuntime {
     spectralStatus: qualityMonitor.status(),
     hardwareSampleRateHz: lastHardwareStatus?.supported ? lastHardwareStatus.nominalSampleRateHz : null,
     hardwareDeviceName: lastHardwareStatus?.supported && lastHardwareStatus.deviceName ? lastHardwareStatus.deviceName : null,
+    hardwareTransportType: lastHardwareStatus?.supported ? (lastHardwareStatus.transportType ?? 'unknown') : null,
+    isAirPods: Boolean(lastHardwareStatus?.supported && lastHardwareStatus.isAirPods),
     exclusiveModeActive: Boolean(lastHardwareStatus?.supported && lastHardwareStatus.exclusiveMode),
     dspBypassed: isDspBypassed(currentDspSettings()),
     bitPerfectMode: usePlayer.getState().bitPerfectMode,
+    nativePlaybackActive,
+    nativeDecoder,
   };
 }
 
@@ -536,7 +820,20 @@ function ensureQualityMonitorLoop(): void {
         void decks?.[active]?.engine.refreshIfStale();
       }
     };
+    const onDeviceChange = () => {
+      void refreshHardwareAudioStatus().then(() => {
+        const s = usePlayer.getState();
+        if (s.nowPlaying?.stream) {
+          const claimedLossless = !!(s.nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(s.nowPlaying.stream.codec ?? ''));
+          void syncHardwareSampleRate(s.nowPlaying.stream.sampleRateHz, claimedLossless);
+        }
+        if (s.exclusiveAudioMode) {
+          void syncExclusiveAudioMode(true);
+        }
+      });
+    };
     window.addEventListener('online', onWake);
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') onWake();
     });
@@ -735,6 +1032,9 @@ function applyVolumes() {
   const { volume, muted, bitPerfectMode } = usePlayer.getState();
   const effectiveVolume = bitPerfectMode ? (muted ? 0 : 1) : (muted ? 0 : Math.min(1, Math.max(0, volume)));
   const level = effectiveVolume * sleepGain * loudnessGain();
+  if (nativePlaybackActive) {
+    void syncNativeVolume();
+  }
   if (graph) {
     // Routed through Web Audio: the elements stay at 1 and the graph carries volume, leveling, and the fade.
     const now = graph.ctx.currentTime;
@@ -765,7 +1065,16 @@ let holding = false;
 function ensureAutomix(): Promise<AutomixGraph | null> {
   const all = decks;
   if (!all) return Promise.resolve(null);
-  graphPromise ??= import('@/playback/automix').then(({ createAutomixGraph, analyzer }) => {
+  graphPromise ??= (async () => {
+    if (!lastHardwareStatus && hasAudioCapability()) {
+      await refreshHardwareAudioStatus();
+    }
+    const { nowPlaying, autoSampleRateSwitch, bitPerfectMode } = usePlayer.getState();
+    if (nowPlaying?.stream && (autoSampleRateSwitch || bitPerfectMode)) {
+      const claimedLossless = !!(nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(nowPlaying.stream.codec ?? ''));
+      await syncHardwareSampleRate(nowPlaying.stream.sampleRateHz, claimedLossless);
+    }
+    const { createAutomixGraph, analyzer } = await import('@/playback/automix');
     const built = createAutomixGraph(
       all.map((d) => d.audio),
       (routed) => ({
@@ -836,7 +1145,7 @@ function ensureAutomix(): Promise<AutomixGraph | null> {
     void applyOutputDevice(usePlayer.getState().outputDeviceId);
     if (import.meta.env.DEV) Object.assign(window, { __bcAutomix: built, __bcAnalyzer: analyzer });
     return built;
-  });
+  })();
   return graphPromise;
 }
 
@@ -926,6 +1235,9 @@ function currentDspSettings(s = usePlayer.getState()) {
 function syncAudioDsp() {
   const state = usePlayer.getState();
   const dsp = currentDspSettings(state);
+  if (nativePlaybackActive) {
+    void syncNativeEq();
+  }
   if (graph) {
     graph.dsp.apply(dsp);
     return;
@@ -1181,6 +1493,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
         energyArc: now.energyArc,
         discoveryRatio: now.discoveryRatio,
         gemHunter: now.gemHunter,
+        outputDevice: activeOutputDevice(),
       });
       set({
         queue: [...now.queue, ...extra.map((item) => asEntry(item.track, 'context', source, undefined, item.reason))],
@@ -1236,7 +1549,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     if (at === index || at < 0 || at >= queue.length) return;
     const removed = queue[at];
     if (removed?.tier === 'autoplay') {
-      recordMoodFeedback(removed.track, 'skip');
+      recordMoodFeedback(removed.track, 'skip', new Date(), activeOutputDevice());
     }
     set({ queue: queue.filter((_, i) => i !== at), index: at < index ? index - 1 : index });
     if (removed?.tier === 'autoplay') rerankAutoplayQueue();
@@ -1249,14 +1562,14 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const target = queue[at];
     if (!target || at <= index) return;
     if (mode === 'less') {
-      recordMoodFeedback(target.track, 'skip');
+      recordMoodFeedback(target.track, 'skip', new Date(), activeOutputDevice());
       set({ queue: queue.filter((_, i) => i !== at) });
       rerankAutoplayQueue();
       void refillAutoplay(true);
       intent();
       return;
     }
-    recordMoodFeedback(target.track, 'favorite');
+    recordMoodFeedback(target.track, 'favorite', new Date(), activeOutputDevice());
     const nextQueue = [...queue];
     const [picked] = nextQueue.splice(at, 1);
     if (picked) nextQueue.splice(index + 1, 0, { ...picked, reason: 'Boosted by you' });
@@ -1305,6 +1618,17 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   },
 
   togglePlay() {
+    if (nativePlaybackActive) {
+      if (nativePlaying) {
+        void pauseNativeTrack();
+        usePlayer.setState({ status: 'paused' });
+      } else {
+        void resumeNativeTrack();
+        usePlayer.setState({ status: 'playing' });
+      }
+      intent();
+      return;
+    }
     // A loop mix holds both elements paused: settle it onto a playing song first.
     if (graph?.dj.loopMixing) cancelCrossfade();
     const audio = getAudio();
@@ -1341,6 +1665,14 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   seek(seconds) {
     const audio = getAudio();
     const { nowPlaying } = get();
+    if (nativePlaybackActive && nowPlaying) {
+      const limit = nowPlaying.durationSec > 0 ? nowPlaying.durationSec : seconds;
+      const clamped = Math.max(0, Math.min(seconds, limit));
+      void seekNativeTrack(clamped);
+      usePlayer.setState((s) => ({ deck: s.deck + 1 }));
+      intent();
+      return;
+    }
     if (!audio || (prefetching && nowPlaying && prefetching.videoId === nowPlaying.videoId)) {
       if (!nowPlaying) return;
       const limit = nowPlaying.durationSec > 0 ? nowPlaying.durationSec : seconds;
@@ -1467,6 +1799,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     set({ eqEnabled });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setEqPreset(eqPreset) {
@@ -1474,6 +1807,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     set({ eqPreset, eqBands, eqEnabled: eqPreset === 'flat' ? get().eqEnabled : true });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setEqBand(index, gainDb) {
@@ -1483,24 +1817,28 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     set({ eqEnabled: true, eqPreset: 'custom', eqBands: next });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setCrossfeed(crossfeed) {
     set({ crossfeed });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setSpatialStage(spatialStage) {
     set({ spatialStage });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setNightMode(nightMode) {
     set({ nightMode });
     syncAudioDsp();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
   },
 
   setVocalReduction(vocalReduction) {
@@ -1598,16 +1936,19 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     set({ outputDeviceId: next });
     saveSettings(get());
     await applyOutputDevice(next);
+    void refreshHardwareAudioStatus();
   },
 
   setBitPerfectMode(bitPerfectMode) {
     set({ bitPerfectMode });
+    syncAirPodsAutoEq(lastHardwareStatus);
     syncAudioDsp();
     syncAutomix();
     applyPlaybackRate();
     syncSkipSilence();
     applyVolumes();
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
     const s = get();
     if (bitPerfectMode && s.nowPlaying?.stream) {
       const claimedLossless = !!(s.nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(s.nowPlaying.stream.codec ?? ''));
@@ -1622,6 +1963,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   setAutoSampleRateSwitch(autoSampleRateSwitch) {
     set({ autoSampleRateSwitch });
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
     const s = get();
     if (autoSampleRateSwitch && s.nowPlaying?.stream) {
       const claimedLossless = !!(s.nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(s.nowPlaying.stream.codec ?? ''));
@@ -1632,7 +1974,15 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   setExclusiveAudioMode(exclusiveAudioMode) {
     set({ exclusiveAudioMode });
     saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
     void syncExclusiveAudioMode(exclusiveAudioMode);
+  },
+
+  setAutoAirPodsEq(autoAirPodsEq) {
+    set({ autoAirPodsEq });
+    saveSettings(get());
+    saveDeviceProfile(lastHardwareStatus?.supported ? lastHardwareStatus.deviceName : null);
+    syncAirPodsAutoEq(lastHardwareStatus);
   },
 }));
 
@@ -1671,18 +2021,18 @@ function flushListenFeedback(reason?: 'ended' | 'repeat'): void {
   if (!activeListen) return;
   const { track, maxSec } = activeListen;
   if (reason === 'repeat') {
-    recordMoodFeedback(track, 'repeat');
+    recordMoodFeedback(track, 'repeat', new Date(), activeOutputDevice());
     activeListen.maxSec = 0;
     return;
   }
   activeListen = null;
   if (reason === 'ended') {
-    recordMoodFeedback(track, 'complete');
+    recordMoodFeedback(track, 'complete', new Date(), activeOutputDevice());
     return;
   }
   if (maxSec >= 2) {
     const outcome = classifyListenOutcome(maxSec, track.durationSec);
-    recordMoodFeedback(track, outcome);
+    recordMoodFeedback(track, outcome, new Date(), activeOutputDevice());
     if (outcome === 'skip') rerankAutoplayQueue();
   }
 }
@@ -1699,7 +2049,7 @@ function rerankAutoplayQueue() {
   const reranked = rerankQueuedAutoplay(
     anchorTracks,
     auto.map((e) => e.track),
-    { mood, energyArc, discoveryRatio, gemHunter },
+    { mood, energyArc, discoveryRatio, gemHunter, outputDevice: activeOutputDevice() },
   );
   const byId = new Map(auto.map((e) => [e.track.videoId, e]));
   const nextAuto: QueueEntry[] = [];
@@ -1723,10 +2073,11 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
   prefetching = null;
   prefetchedVideoId = null;
   restoredPositionSec = null;
+  void stopNativeTrack();
   cancelCrossfade();
   const token = ++loadToken;
 
-  if (!extensionReady() && !entry.track.videoId.startsWith('local:') && !entry.track.videoId.startsWith('webdav:') && !entry.track.videoId.startsWith('radio:')) {
+  if (!extensionReady() && !entry.track.videoId.startsWith('local:') && !entry.track.videoId.startsWith('localpath:') && !entry.track.videoId.startsWith('webdav:') && !entry.track.videoId.startsWith('radio:')) {
     usePlayer.setState({
       index: at,
       nowPlaying: { ...hintOf(entry.track), title: entry.track.title || 'Can’t play this here yet' },
@@ -1756,7 +2107,10 @@ async function startAt(at: number, { startSec = 0, auto = false, autoplay = true
     all[1 - active]!.engine.stop().catch(() => {});
     deck.gain = 1;
     applyVolumes();
-    const track = await deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty() });
+    const cachedEntry = prefetchedNextStreams.get(entry.track.videoId);
+    const prefetchedStream = cachedEntry && cachedEntry.expiresAt > Date.now() ? cachedEntry.stream : null;
+    prefetchedNextStreams.delete(entry.track.videoId);
+    const track = await deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty(), prefetchedStream });
     if (token !== loadToken) return;
     applyTrack(track, entry.track);
     if (!autoplay) usePlayer.setState({ status: 'paused' });
@@ -1838,16 +2192,101 @@ function afterTrackStarted() {
   warmNextAddonSearch();
 }
 
-/** Asks the addons about the next 2 tracks ahead of time, so skips and gapless transitions start without waiting on their search. */
+/** Asks the addons about the next 2 tracks ahead of time, so skips and gapless transitions start without waiting on their search or stream resolution. */
 function warmNextAddonSearch() {
   const { queue, index } = usePlayer.getState();
   const upcoming = [queue[index + 1]?.track, queue[index + 2]?.track].filter(
-    (t): t is Track => Boolean(t && t.title && !t.videoId.startsWith('radio:') && !t.videoId.startsWith('local:')),
+    (t): t is Track =>
+      Boolean(
+        t &&
+          t.title &&
+          !t.videoId.startsWith('radio:') &&
+          !t.videoId.startsWith('local:') &&
+          !t.videoId.startsWith('localpath:') &&
+          !t.videoId.startsWith('webdav:'),
+      ),
   );
   if (!upcoming.length) return;
-  void import('@/addons/resolve').then(({ warmAddonSearch }) => {
-    for (const track of upcoming) warmAddonSearch(metaOf(track));
-  });
+  void Promise.all([import('@/addons/resolve'), import('@/addons/store')]).then(
+    async ([{ warmAddonSearch, addonStreamFor }, { useAddons }]) => {
+      for (const track of upcoming) warmAddonSearch(metaOf(track));
+      if (!useAddons.getState().playFromAddons) return;
+      for (const track of upcoming) {
+        if (track.videoId.startsWith('src:')) continue;
+        const existing = prefetchedNextStreams.get(track.videoId);
+        if (existing && existing.expiresAt > Date.now()) continue;
+        try {
+          const stream = await addonStreamFor(metaOf(track), undefined, { timeoutMs: 6_000 });
+          if (stream) {
+            prefetchedNextStreams.set(track.videoId, { stream, expiresAt: Date.now() + PREFETCH_TTL_MS });
+          }
+        } catch {
+          // Best-effort pre-warm; playback falls back cleanly.
+        }
+      }
+    },
+  );
+}
+
+const PREFETCH_TTL_MS = 300_000;
+const prefetchedNextStreams = new Map<string, { stream: ResolvedAddonStream; expiresAt: number }>();
+let prefetchAttemptedForVideoId: string | null = null;
+
+function maybePrefetchNextLossless(remainingSec: number): void {
+  if (!Number.isFinite(remainingSec) || remainingSec > 20 || remainingSec < 2) return;
+  const plan = planNext(true);
+  if (!plan || plan.kind !== 'index') return;
+  const nextEntry = plan.queue[plan.index];
+  if (!nextEntry) return;
+  const vid = nextEntry.track.videoId;
+  if (
+    !vid ||
+    vid.startsWith('local:') ||
+    vid.startsWith('localpath:') ||
+    vid.startsWith('webdav:') ||
+    vid.startsWith('radio:') ||
+    vid.startsWith('src:')
+  ) {
+    return;
+  }
+  if (prefetchAttemptedForVideoId === vid) return;
+  const existing = prefetchedNextStreams.get(vid);
+  if (existing && existing.expiresAt > Date.now()) {
+    prefetchAttemptedForVideoId = vid;
+    return;
+  }
+  prefetchAttemptedForVideoId = vid;
+  void (async () => {
+    try {
+      const [{ useAddons }, { addonStreamFor }] = await Promise.all([
+        import('@/addons/store'),
+        import('@/addons/resolve'),
+      ]);
+      if (!useAddons.getState().playFromAddons) return;
+      const stream = await addonStreamFor(metaOf(nextEntry.track), undefined, { timeoutMs: 6_000 });
+      if (!stream) return;
+      prefetchedNextStreams.set(vid, { stream, expiresAt: Date.now() + PREFETCH_TTL_MS });
+      trackLog.i(`prefetched ${summary(stream.format)} from ${stream.sourceName} for next track`, vid);
+      if (
+        nativePlaybackActive &&
+        !stream.transport &&
+        stream.url &&
+        /^https?:\/\//i.test(stream.url) &&
+        !/\.(mpd|m3u8)(\?|$)/i.test(stream.url) &&
+        hasAudioCapability()
+      ) {
+        void getBridge()
+          ?.call('audio.queueNextNative', {
+            url: stream.url,
+            sampleRateHz: stream.format.sampleRateHz ?? undefined,
+            durationSec: nextEntry.track.durationSec ?? undefined,
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Prefetch is best-effort; playback falls back cleanly.
+    }
+  })();
 }
 
 // ---- AutoPlay ---------------------------------------------------------------------
@@ -1964,15 +2403,23 @@ function refillAutoplay(force = false, anySeed = false): Promise<void> {
 
   refilling ??= (async () => {
     try {
-      const { fetchRadio } = await import('@/data/music/api');
-      const [primaryRadio, secondaryRadio] = await Promise.all([
+      const [{ fetchRadio }, { fetchOpenDiscoveryCandidates }] = await Promise.all([
+        import('@/data/music/api'),
+        import('@/playback/mood/openDiscovery'),
+      ]);
+      const preState = usePlayer.getState();
+      const shouldFetchOpen = preState.discoveryRatio >= 0.15 || preState.gemHunter;
+      const [primaryRadio, secondaryRadio, openCandidates] = await Promise.all([
         fetchRadio(seed.videoId),
         secondarySeed ? fetchRadio(secondarySeed.videoId).catch(() => null) : Promise.resolve(null),
+        shouldFetchOpen ? fetchOpenDiscoveryCandidates(seed, 6).catch(() => []) : Promise.resolve([]),
       ]);
       const currentAtFetch = usePlayer.getState();
-      let combinedCandidates = secondaryRadio
-        ? [...primaryRadio.candidates, ...secondaryRadio.candidates]
-        : [...primaryRadio.candidates];
+      let combinedCandidates = [
+        ...primaryRadio.candidates,
+        ...(secondaryRadio?.candidates ?? []),
+        ...openCandidates,
+      ];
 
       // 2-hop deep-cut crawl when Gem Hunter or high exploration is active.
       if (currentAtFetch.gemHunter || currentAtFetch.discoveryRatio >= 0.45) {
@@ -2000,6 +2447,7 @@ function refillAutoplay(force = false, anySeed = false): Promise<void> {
         energyArc: current.energyArc,
         discoveryRatio: current.discoveryRatio,
         gemHunter: current.gemHunter,
+        outputDevice: activeOutputDevice(),
       });
 
       // Fallback seed if the primary seed's radio yielded nothing new.
@@ -2023,6 +2471,7 @@ function refillAutoplay(force = false, anySeed = false): Promise<void> {
               energyArc: current.energyArc,
               discoveryRatio: current.discoveryRatio,
               gemHunter: current.gemHunter,
+              outputDevice: activeOutputDevice(),
             });
           }
         }
@@ -2166,13 +2615,38 @@ function maybeCrossfade() {
     })
     .catch((error: unknown) => {
       if (!fade || fade.token !== token) return;
-      trackLog.w(`crossfade load failed: ${String(error)}; the next track starts when this one ends`, entry.track.videoId);
-      fade = null;
+      trackLog.w(`crossfade load failed: ${String(error)}; fading out gracefully`, entry.track.videoId);
+      fade.pending = false;
       back.gain = 1;
       void back.engine.stop().catch(() => {});
       applyVolumes();
-      // If the track in front already ended while this loaded, move on now.
-      if (front.audio.ended) void advance(true);
+      if (front.audio.ended) {
+        fade = null;
+        void advance(true);
+        return;
+      }
+      const rem = front.audio.duration - front.audio.currentTime;
+      if (!Number.isFinite(rem) || rem > 2.5) {
+        fade = null;
+        return;
+      }
+      const fadeOutMs = Math.max(250, Math.min(1500, rem * 1000));
+      const started = performance.now();
+      const stepOut = () => {
+        if (!fade || fade.token !== token) return;
+        const t = Math.min(1, (performance.now() - started) / fadeOutMs);
+        front.gain = Math.cos((t * Math.PI) / 2);
+        applyVolumes();
+        if (t < 1 && !front.audio.ended) {
+          fade.frame = window.setTimeout(stepOut, FADE_STEP_MS);
+        } else {
+          fade = null;
+          front.gain = 1;
+          applyVolumes();
+          void advance(true);
+        }
+      };
+      stepOut();
     });
 }
 
@@ -2469,6 +2943,23 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
       void syncExclusiveAudioMode(true);
     }
   });
+  if (
+    claimedLossless &&
+    track.stream.mode === 'addon' &&
+    track.stream.nativeUrl &&
+    hasAudioCapability() &&
+    !usePlayer.getState().automix
+  ) {
+    void playNativeTrack(track.stream.nativeUrl, {
+      sampleRateHz: track.stream.sampleRateHz ?? undefined,
+      durationSec: nowPlaying.durationSec || undefined,
+    }).then((started) => {
+      if (started) {
+        decks?.[active]?.audio.pause();
+        usePlayer.setState({ status: 'playing' });
+      }
+    });
+  }
   silenceDetector.reset();
   silenceSkipping = false;
   applyPlaybackRate();
@@ -2534,6 +3025,7 @@ function bindElement(deck: Deck, n: number) {
     if (activeListen && Number.isFinite(element.currentTime)) {
       activeListen.maxSec = Math.max(activeListen.maxSec, element.currentTime);
     }
+    maybePrefetchNextLossless(element.duration - element.currentTime);
     maybeCrossfade();
     ensureAutoplay();
   });

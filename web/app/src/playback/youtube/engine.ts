@@ -5,8 +5,10 @@ import shaka from 'shaka-player/dist/shaka-player.compiled';
 import { Constants, Utils, YT, type Innertube } from 'youtubei.js/web';
 import { getOfflineTrackBlobUrl, type OfflineTrackMeta } from '../offlineCache';
 import {
+  getLocalPathStreamUrl,
   getLocalTrackBlobUrl,
   getWebDavStreamUrl,
+  isLocalPathVideoId,
   isLocalVideoId,
   isWebDavVideoId,
   type LocalTrackRecord,
@@ -81,6 +83,8 @@ export interface StreamStats {
   channels: number | null;
   /** Lossless addon streams say it; YouTube's never do. */
   bitDepth?: number | null;
+  /** Direct HTTP/HTTPS stream URL for native CoreAudio playback. */
+  nativeUrl?: string | null;
   /** "direct" (googlevideo URLs, by range), "SABR", or an addon's own stream. */
   mode: 'direct' | 'SABR' | 'addon';
 }
@@ -114,6 +118,8 @@ export interface LoadOptions {
   isVideo?: boolean;
   /** Start YouTube immediately (used for AutoMix/Crossfade back-deck preloads so slow addons never stall transitions). */
   youtubeFirst?: boolean;
+  /** Pre-resolved lossless addon stream from next-track prefetch. */
+  prefetchedStream?: ResolvedAddonStream | null;
 }
 
 /** One track's addon lookup, shared between the start of playback and its second look. */
@@ -279,7 +285,7 @@ export class YouTubeEngine {
    */
   async load(
     videoId: string,
-    { startSec = 0, autoplay = true, meta = null, inParty = false, youtubeOnly = false, isVideo = false, youtubeFirst = false }: LoadOptions = {},
+    { startSec = 0, autoplay = true, meta = null, inParty = false, youtubeOnly = false, isVideo = false, youtubeFirst = false, prefetchedStream = null }: LoadOptions = {},
   ): Promise<LoadedTrack> {
     const generation = ++this.generation;
     this.loading = true;
@@ -292,6 +298,12 @@ export class YouTubeEngine {
         this.checkCurrent(generation);
         if (!local) throw new UnplayableError('Local audio file not found');
         return await this.startLocalStream(local.url, local.meta, startSec, autoplay, generation);
+      }
+      if (isLocalPathVideoId(videoId)) {
+        const localPath = getLocalPathStreamUrl(videoId);
+        this.checkCurrent(generation);
+        if (!localPath) throw new UnplayableError('Watched folder audio file not found');
+        return await this.startLocalPathStream(videoId, localPath, meta, startSec, autoplay, generation);
       }
       if (isWebDavVideoId(videoId)) {
         const dav = getWebDavStreamUrl(videoId);
@@ -318,9 +330,22 @@ export class YouTubeEngine {
         if (!resolved) throw new UnplayableError('The addon has no stream for this track');
         return await this.startAddonStream(player, videoId, resolved, meta, startSec, autoplay, generation);
       }
+      if (prefetchedStream && !youtubeOnly && !isVideo) {
+        const fromPrefetch = await this.playAddon(
+          player,
+          videoId,
+          prefetchedStream,
+          meta ?? { title: '', artist: '', album: null, durationSec: null, artworkUrl: null },
+          startSec,
+          autoplay,
+          generation,
+          started,
+        );
+        if (fromPrefetch) return fromPrefetch;
+      }
       // A YouTube Music track: its addon copy is looked for from the start
       // (SourceResolver). A track put back on YouTube's own copy isn't.
-      const lookup = meta && config.desktop && !youtubeOnly && !isVideo && !isPinned(videoId) ? this.lookUp(meta, youtubeFirst ? 4_000 : undefined) : null;
+      const lookup = meta && config.desktop && !youtubeOnly && !isVideo && !youtubeFirst && !isPinned(videoId) ? this.lookUp(meta) : null;
       const direct = !youtubeFirst && useAddons.getState().directSourceStream && !inParty;
       let addonFailed = false;
       if (lookup && meta && direct) {
@@ -530,7 +555,7 @@ export class YouTubeEngine {
     };
 
     this.audio.src = streamUrl;
-    if (startSec > 0) this.audio.currentTime = startSec;
+    this.audio.currentTime = startSec > 0 ? startSec : 0;
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') {
@@ -579,7 +604,7 @@ export class YouTubeEngine {
     this.directStream = null;
 
     this.audio.src = inv.url;
-    if (startSec > 0) this.audio.currentTime = startSec;
+    this.audio.currentTime = startSec > 0 ? startSec : 0;
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') {
@@ -627,7 +652,7 @@ export class YouTubeEngine {
     this.directStream = null;
 
     this.audio.src = blobUrl;
-    if (startSec > 0) this.audio.currentTime = startSec;
+    this.audio.currentTime = startSec > 0 ? startSec : 0;
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') {
@@ -658,6 +683,57 @@ export class YouTubeEngine {
     };
   }
 
+  private async startLocalPathStream(
+    videoId: string,
+    localPath: { url: string; filePath: string; fileName: string; title: string; artist: string },
+    meta: TrackMeta | null,
+    startSec: number,
+    autoplay: boolean,
+    generation: number,
+  ): Promise<LoadedTrack> {
+    await this.player?.unload();
+    this.adapter?.dispose();
+    this.adapter = null;
+    this.current = null;
+    this.direct = null;
+    this.proxyMedia = false;
+    this.addonPlaying = null;
+    this.onYouTube = null;
+    this.directStream = null;
+
+    this.audio.src = localPath.url;
+    this.audio.currentTime = startSec > 0 ? startSec : 0;
+    if (autoplay) {
+      await this.audio.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'NotAllowedError') {
+          trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
+        } else throw error;
+      });
+    }
+    await this.firstAudio(generation);
+    const ext = localPath.fileName.split('.').pop()?.toUpperCase() || 'Local Audio';
+    trackLog.i(`playing watched folder file (${localPath.fileName})`, videoId);
+    return {
+      videoId,
+      title: meta?.title || localPath.title,
+      author: meta?.artist || localPath.artist,
+      durationSec: meta?.durationSec ?? (Number.isFinite(this.audio.duration) ? Math.round(this.audio.duration) : 0),
+      thumbnails: meta?.artworkUrl ? [{ url: meta.artworkUrl, width: 0, height: 0 }] : [],
+      client: 'Watched Folder',
+      addon: null,
+      format: ext,
+      stream: {
+        codec: ext,
+        itag: null,
+        bitrateKbps: null,
+        sampleRateHz: null,
+        channels: null,
+        mode: 'direct',
+      },
+      loudnessDb: null,
+    };
+  }
+
   private async startOfflineStream(
     blobUrl: string,
     meta: OfflineTrackMeta,
@@ -676,7 +752,7 @@ export class YouTubeEngine {
     this.directStream = null;
 
     this.audio.src = blobUrl;
-    if (startSec > 0) this.audio.currentTime = startSec;
+    this.audio.currentTime = startSec > 0 ? startSec : 0;
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') {
@@ -879,7 +955,7 @@ export class YouTubeEngine {
         this.onYouTube = null;
         return 'merged';
       }
-      if (merged === 'cancelled') return 'stopped';
+      if (merged === 'cancelled' || merged === 'unavailable') return 'stopped';
       if (merged === 'failed') {
         refuseUpgrades(videoId);
         return 'stopped';
@@ -989,16 +1065,31 @@ export class YouTubeEngine {
         this.audio.src = srcUrl;
         if (startSec > 0) {
           await new Promise<void>((resolve) => {
-            const onMeta = () => {
+            const cleanup = () => {
               this.audio.removeEventListener('loadedmetadata', onMeta);
+              this.audio.removeEventListener('error', onErr);
+            };
+            const onMeta = () => {
+              cleanup();
               if (Number.isFinite(this.audio.duration) && startSec < this.audio.duration) {
                 this.audio.currentTime = startSec;
+              } else {
+                this.audio.currentTime = 0;
               }
               resolve();
             };
+            const onErr = () => {
+              cleanup();
+              resolve();
+            };
             if (this.audio.readyState >= HTMLMediaElement.HAVE_METADATA) onMeta();
-            else this.audio.addEventListener('loadedmetadata', onMeta, { once: true });
+            else {
+              this.audio.addEventListener('loadedmetadata', onMeta, { once: true });
+              this.audio.addEventListener('error', onErr, { once: true });
+            }
           });
+        } else {
+          this.audio.currentTime = 0;
         }
       });
     };
@@ -1078,6 +1169,7 @@ export class YouTubeEngine {
         sampleRateHz: format.sampleRateHz ?? variant?.audioSamplingRate ?? null,
         channels: resolved.channels ?? variant?.channelsCount ?? null,
         bitDepth: format.bitDepth,
+        nativeUrl: !isManifest && resolved.url.startsWith('http') ? resolved.url : null,
         mode: 'addon',
       },
       loudnessDb: null,

@@ -50,6 +50,8 @@ export interface AnalysisResult {
   headBeats: BeatSide | null;
   tailBeats: BeatSide | null;
   vocals: VocalWindow[];
+  brightness?: number;
+  percussiveness?: number;
 }
 
 const ready = new Promise<void>((resolve) => {
@@ -102,6 +104,7 @@ function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): Anal
   const curve = energyCurve(samples, sampleRate, windowSec);
   const { introEndSec, outroStartSec } = detectIntroOutro(curve, windowSec, durationSec);
   const energy = curve.reduce((a, b) => a + b, 0) / Math.max(1, curve.length);
+  const { brightness, percussiveness } = computeTimbreFeatures(samples, sampleRate);
 
   return {
     bpm,
@@ -119,6 +122,8 @@ function analyze(ess: Essentia, samples: Float32Array, sampleRate: number): Anal
     headBeats: null,
     tailBeats: null,
     vocals: [],
+    brightness,
+    percussiveness,
   };
 }
 
@@ -162,4 +167,46 @@ function rhythmGrid(ess: Essentia, samples: Float32Array, sampleRate: number, st
   } finally {
     vec.delete();
   }
+}
+
+/** Lightweight zero-WASM timbre proxy over a 20s mid-track window: spectral brightness + transient percussiveness. */
+function computeTimbreFeatures(samples: Float32Array, sampleRate: number): { brightness: number; percussiveness: number } {
+  if (samples.length < sampleRate) return { brightness: 0.5, percussiveness: 0.5 };
+  const winLen = Math.min(samples.length, Math.round(sampleRate * 20));
+  const start = Math.max(0, Math.floor((samples.length - winLen) / 2));
+  const end = start + winLen;
+
+  let zeroCrossings = 0;
+  let sumSq = 0;
+  const frameSize = Math.max(256, Math.round(sampleRate * 0.02));
+  let prevFrameRms = 0;
+  let fluxSum = 0;
+  let frameCount = 0;
+  let frameAcc = 0;
+  let framePos = 0;
+
+  for (let i = start; i < end; i++) {
+    const s = samples[i]!;
+    sumSq += s * s;
+    if (i > start && (s >= 0) !== (samples[i - 1]! >= 0)) zeroCrossings++;
+
+    frameAcc += s * s;
+    framePos++;
+    if (framePos >= frameSize) {
+      const rms = Math.sqrt(frameAcc / framePos);
+      if (frameCount > 0 && rms > prevFrameRms) fluxSum += rms - prevFrameRms;
+      prevFrameRms = rms;
+      frameCount++;
+      frameAcc = 0;
+      framePos = 0;
+    }
+  }
+
+  const zcrPerSec = zeroCrossings / (winLen / sampleRate);
+  const brightness = Math.max(0, Math.min(1, (zcrPerSec - 400) / 3600));
+  const rmsTotal = Math.sqrt(sumSq / winLen);
+  const avgFlux = frameCount > 1 ? fluxSum / (frameCount - 1) : 0;
+  const normFlux = rmsTotal > 1e-6 ? avgFlux / rmsTotal : 0;
+  const percussiveness = Math.max(0, Math.min(1, normFlux / 0.45));
+  return { brightness, percussiveness };
 }

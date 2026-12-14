@@ -1,7 +1,10 @@
 import { app, Menu, nativeImage, powerMonitor, Tray, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 import { join } from 'node:path';
+import type { AudioOutputDeviceInfo } from '@bitchord/shared/bridge';
 import { FileStorage } from './storage';
 import { configSet } from './configStore';
+import { listNativeAudioDevices, setDefaultNativeAudioDevice } from './nativeAudio';
+import { isLyricsOverlayVisible, toggleLyricsOverlay } from './lyricsOverlay';
 import {
   normalizeThumbarState,
   sameThumbarState,
@@ -17,6 +20,17 @@ import {
 
 export interface DesktopSettings {
   closeToTray: boolean;
+}
+
+export interface TrayRichMetadata {
+  title?: string | null;
+  artist?: string | null;
+  format?: string | null;
+  outputDevice?: string | null;
+  sampleRateHz?: number | null;
+  mood?: string | null;
+  automix?: boolean;
+  lyricLine?: string | null;
 }
 
 const DEFAULTS: DesktopSettings = { closeToTray: true };
@@ -51,6 +65,8 @@ let playbackState: ThumbarPlaybackState = {
   shuffle: false,
   repeat: 'off',
 };
+let richMeta: TrayRichMetadata = {};
+let cachedOutputDevices: AudioOutputDeviceInfo[] = [];
 let activeGetWindow: (() => BrowserWindow | null) | null = null;
 let activeCreateWindow: (() => void) | null = null;
 
@@ -80,10 +96,71 @@ function sendPlaybackAction(getWindow: () => BrowserWindow | null, action: Thumb
   win.webContents.send('bitchord-playback:thumbar-action', action);
 }
 
+function sendDeepLinkAction(getWindow: () => BrowserWindow | null, action: { type: string; value?: string }): void {
+  const win = getWindow();
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send('bitchord-desktop:deep-link', action);
+}
+
+const MOOD_PRESETS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'auto', label: 'Auto (Adaptive)' },
+  { id: 'focus', label: 'Focus' },
+  { id: 'chill', label: 'Chill' },
+  { id: 'energy', label: 'Energy' },
+  { id: 'late-night', label: 'Late Night' },
+];
+
+function nowPlayingHeaderItems(): MenuItemConstructorOptions[] {
+  const items: MenuItemConstructorOptions[] = [];
+  if (richMeta.title) {
+    const label = richMeta.artist ? `♫ ${richMeta.title} — ${richMeta.artist}` : `♫ ${richMeta.title}`;
+    items.push({ label: label.slice(0, 58), enabled: false });
+  }
+  if (richMeta.lyricLine) {
+    items.push({ label: `“${richMeta.lyricLine.trim()}”`.slice(0, 58), enabled: false });
+  }
+  if (richMeta.format) {
+    items.push({ label: `Format: ${richMeta.format}`.slice(0, 58), enabled: false });
+  }
+  if (richMeta.outputDevice) {
+    const rate = richMeta.sampleRateHz ? ` · ${Math.round(richMeta.sampleRateHz / 100) / 10} kHz` : '';
+    items.push({ label: `Output: ${richMeta.outputDevice}${rate}`, enabled: false });
+  }
+  if (items.length > 0) items.push({ type: 'separator' });
+  return items;
+}
+
+function outputDeviceSubmenu(getWindow: () => BrowserWindow | null): MenuItemConstructorOptions {
+  const devices = cachedOutputDevices;
+  const submenu: MenuItemConstructorOptions[] = devices.length
+    ? devices.map((d) => ({
+        label: d.deviceName,
+        type: 'radio' as const,
+        checked: Boolean(d.isDefault || (richMeta.outputDevice && d.deviceName === richMeta.outputDevice)),
+        click: () => {
+          void setDefaultNativeAudioDevice(d.deviceId).then((status) => {
+            richMeta = {
+              ...richMeta,
+              outputDevice: status.deviceName,
+              sampleRateHz: status.nominalSampleRateHz || null,
+            };
+            void refreshTrayOutputDevices(getWindow);
+            sendDeepLinkAction(getWindow, { type: 'refreshAudioDevice' });
+          });
+        },
+      }))
+    : [{ label: richMeta.outputDevice || 'System Default', enabled: false }];
+  return {
+    label: 'Output Device',
+    submenu,
+  };
+}
+
 function playbackMenuItems(getWindow: () => BrowserWindow | null): MenuItemConstructorOptions[] {
   const repeatLabel =
     playbackState.repeat === 'one' ? 'Repeat: One' : playbackState.repeat === 'all' ? 'Repeat: All' : 'Repeat: Off';
   return [
+    ...nowPlayingHeaderItems(),
     {
       label: playbackState.playing ? 'Pause' : 'Play',
       enabled: playbackState.hasTrack,
@@ -101,6 +178,29 @@ function playbackMenuItems(getWindow: () => BrowserWindow | null): MenuItemConst
     },
     { type: 'separator' },
     {
+      label: richMeta.automix ? 'AutoMix: On' : 'AutoMix: Off',
+      click: () => sendDeepLinkAction(getWindow, { type: 'toggleAutomix' }),
+    },
+    {
+      label: 'Mood',
+      submenu: MOOD_PRESETS.map((m) => ({
+        label: m.label,
+        type: 'radio' as const,
+        checked: (richMeta.mood ?? 'auto') === m.id,
+        click: () => sendDeepLinkAction(getWindow, { type: 'setMood', value: m.id }),
+      })),
+    },
+    ...(process.platform === 'darwin' ? [outputDeviceSubmenu(getWindow)] : []),
+    {
+      label: isLyricsOverlayVisible() ? 'Hide Mini-Lyrics (⌘⇧L)' : 'Show Mini-Lyrics (⌘⇧L)',
+      click: () => {
+        toggleLyricsOverlay();
+        if (tray && activeCreateWindow) tray.setContextMenu(buildTrayMenu(getWindow, activeCreateWindow));
+        syncMacDockMenu(getWindow);
+      },
+    },
+    { type: 'separator' },
+    {
       label: playbackState.shuffle ? 'Shuffle: On' : 'Shuffle: Off',
       click: () => sendPlaybackAction(getWindow, 'toggleShuffle'),
     },
@@ -113,12 +213,12 @@ function playbackMenuItems(getWindow: () => BrowserWindow | null): MenuItemConst
 
 function buildTrayMenu(getWindow: () => BrowserWindow | null, create: () => void): Menu {
   return Menu.buildFromTemplate([
-    { label: 'Show BitChord', click: () => showWindow(getWindow(), create) },
+    { label: 'Show Music', click: () => showWindow(getWindow(), create) },
     ...(process.platform === 'darwin'
       ? [{ type: 'separator' as const }, ...playbackMenuItems(getWindow)]
       : []),
     { type: 'separator' },
-    { label: 'Quit BitChord', click: () => app.quit() },
+    { label: 'Quit Music', click: () => app.quit() },
   ]);
 }
 
@@ -129,7 +229,7 @@ function syncMacDockMenu(getWindow: () => BrowserWindow | null): void {
 
 function buildTray(getWindow: () => BrowserWindow | null, create: () => void): Tray {
   const icon = new Tray(trayImage());
-  icon.setToolTip('BitChord');
+  icon.setToolTip('Music');
   icon.setContextMenu(buildTrayMenu(getWindow, create));
   // Windows and most Linux trays: a click brings the window back. (macOS opens the menu.)
   icon.on('click', () => showWindow(getWindow(), create));
@@ -144,13 +244,51 @@ function syncTray(getWindow: () => BrowserWindow | null, create: () => void): vo
   }
 }
 
-export function updateTrayPlayback(raw: unknown): void {
+function sameRichMeta(a: TrayRichMetadata, b: TrayRichMetadata): boolean {
+  return (
+    (a.title ?? null) === (b.title ?? null) &&
+    (a.artist ?? null) === (b.artist ?? null) &&
+    (a.format ?? null) === (b.format ?? null) &&
+    (a.outputDevice ?? null) === (b.outputDevice ?? null) &&
+    (a.sampleRateHz ?? null) === (b.sampleRateHz ?? null) &&
+    (a.mood ?? null) === (b.mood ?? null) &&
+    Boolean(a.automix) === Boolean(b.automix) &&
+    (a.lyricLine ?? null) === (b.lyricLine ?? null)
+  );
+}
+
+async function refreshTrayOutputDevices(getWindow: () => BrowserWindow | null): Promise<void> {
+  if (process.platform !== 'darwin') return;
+  const devices = await listNativeAudioDevices();
+  if (!devices.length) return;
+  cachedOutputDevices = devices;
+  if (tray && activeCreateWindow) {
+    tray.setContextMenu(buildTrayMenu(getWindow, activeCreateWindow));
+  }
+  syncMacDockMenu(getWindow);
+}
+
+export function updateTrayPlayback(raw: unknown, meta?: TrayRichMetadata): void {
   if (process.platform !== 'darwin') return;
   const next = normalizeThumbarState(raw);
-  if (!next || sameThumbarState(playbackState, next)) return;
-  playbackState = next;
+  const nextMeta = meta ?? richMeta;
+  const stateChanged = Boolean(next && !sameThumbarState(playbackState, next));
+  const metaChanged = !sameRichMeta(richMeta, nextMeta);
+  if (!stateChanged && !metaChanged) return;
+  if (next) playbackState = next;
+  richMeta = nextMeta;
   if (tray && activeGetWindow && activeCreateWindow) {
-    tray.setToolTip(next.playing ? 'BitChord — Playing' : next.hasTrack ? 'BitChord — Paused' : 'BitChord');
+    const trackLabel = richMeta.title
+      ? `${richMeta.title}${richMeta.artist ? ` — ${richMeta.artist}` : ''}`
+      : 'Music';
+    const formatSuffix = richMeta.format ? ` · ${richMeta.format}` : '';
+    tray.setToolTip(
+      playbackState.playing
+        ? `${trackLabel}${formatSuffix} (Playing)`
+        : playbackState.hasTrack
+          ? `${trackLabel}${formatSuffix} (Paused)`
+          : 'Music',
+    );
     tray.setContextMenu(buildTrayMenu(activeGetWindow, activeCreateWindow));
   }
   if (activeGetWindow) syncMacDockMenu(activeGetWindow);
@@ -169,6 +307,11 @@ export async function setUpTray(
   current = await desktopSettings();
   syncTray(getWindow, create);
   syncMacDockMenu(getWindow);
+  void refreshTrayOutputDevices(getWindow);
+  if (tray) {
+    tray.on('click', () => void refreshTrayOutputDevices(getWindow));
+    tray.on('right-click', () => void refreshTrayOutputDevices(getWindow));
+  }
   return async (change) => {
     current = { ...current, ...(typeof change.closeToTray === 'boolean' && { closeToTray: change.closeToTray }) };
     await settingsStore().set({ settings: current });
@@ -191,8 +334,8 @@ export function closeToTray(window: BrowserWindow, event: Electron.Event): void 
     if (seen || process.platform !== 'win32' || !tray) return;
     tray.displayBalloon({
       iconType: 'info',
-      title: 'BitChord is still running',
-      content: 'Music keeps playing. Click the tray icon to bring BitChord back, or right-click it to quit.',
+      title: 'Music is still running',
+      content: 'Playback keeps running. Click the tray icon to bring Music back, or right-click it to quit.',
     });
     await settingsStore().set({ trayHintShown: true });
   })();

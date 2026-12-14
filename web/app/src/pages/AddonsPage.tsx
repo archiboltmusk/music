@@ -36,6 +36,7 @@ import {
   addonName,
   addonsEditor,
   checkHealth,
+  clientFor,
   DEFAULT_LENGTH_SLACK_SEC,
   duplicateOf,
   ensureAddonsLoaded,
@@ -263,6 +264,20 @@ function AddonRow({ source, first, last }: { source: AddonConfig; first: boolean
             />
           );
         })()}
+        {source.enabled && (health.data?.kind === 'cooldown' || health.data?.kind === 'degraded' || health.data?.kind === 'down') && (
+          <button
+            className={iconButton}
+            onClick={() => {
+              clientFor(source).resetCircuit();
+              void health.refetch();
+              toast(`Retrying ${addonName(source)}…`);
+            }}
+            aria-label={`Retry ${addonName(source)}`}
+            title="Reset cooldown & retry"
+          >
+            <RefreshCw size={14} className={health.isFetching ? 'animate-spin' : ''} />
+          </button>
+        )}
         {localExtId && (
           <button
             className={iconButton}

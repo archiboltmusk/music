@@ -5,6 +5,7 @@ import { startPartySync } from '@/party/partySync';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startListeningStats } from '@/playback/listeningStats';
+import { startTasteGraphWarmup } from '@/playback/mood/tasteGraph';
 import { startScrobbling } from '@/playback/scrobbling';
 import { startFriendsSync } from '@/friends/friendsStore';
 import { startLivePresence } from '@/playback/livePresence';
@@ -61,6 +62,8 @@ export function AppShell() {
   useEffect(() => startListeningStats(), []);
   // Last.fm & ListenBrainz scrobbling.
   useEffect(() => startScrobbling(), []);
+  // Warm cross-service taste graph (ListenBrainz + YouTube Music history) at startup.
+  useEffect(() => startTasteGraphWarmup(), []);
   // Counts this tab in the "listening now" figure beside the phone and PC apps.
   useEffect(() => startLivePresence(), []);
   // Friends Listening: syncs profile, live activity, and Spotify friend activity.

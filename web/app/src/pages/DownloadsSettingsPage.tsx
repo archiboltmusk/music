@@ -1,8 +1,8 @@
-import { Download, FileUp, HardDrive, Search, ShieldCheck, Trash2 } from 'lucide-react';
+import { Download, FileUp, HardDrive, History, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Select } from '@/components/Select';
-import { downloadBackupFile, importBackupJson } from '@/playback/backup';
+import { downloadBackupFile, importBackupJson, importScrobbleHistoryJson } from '@/playback/backup';
 import { setDownloadSettings, useDownloadSettings, type DownloadQuality } from '@/playback/download';
 import {
   CACHE_LIMIT_CHOICES,
@@ -11,10 +11,12 @@ import {
   offlineStorageBytes,
   removeOfflineCollection,
   removeOfflineTrack,
+  setAutoCacheEnabled,
   setCacheLimitMb,
   useOfflineCache,
 } from '@/playback/offlineCache';
 import { toast } from '@/state/toast';
+import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
 
 const QUALITIES = [
@@ -41,6 +43,7 @@ export default function DownloadsSettingsPage() {
   const tracks = useOfflineCache((s) => s.tracks);
   const collections = useOfflineCache((s) => s.collections);
   const cacheLimitMb = useOfflineCache((s) => s.cacheLimitMb);
+  const autoCacheEnabled = useOfflineCache((s) => s.autoCacheEnabled);
   const [songQuery, setSongQuery] = useState('');
   const [busyBackup, setBusyBackup] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -119,6 +122,12 @@ export default function DownloadsSettingsPage() {
               onChange={(mb) => void setCacheLimitMb(mb)}
             />
           </label>
+          <Toggle
+            label="Auto-Cache While Listening"
+            detail="Automatically save played tracks to your Offline Library up to the cache limit."
+            checked={autoCacheEnabled}
+            onChange={setAutoCacheEnabled}
+          />
         </section>
 
         <section className={settingsUi.group}>
@@ -239,8 +248,55 @@ export default function DownloadsSettingsPage() {
               />
             </div>
           </div>
+          <HistoryImportRow busy={busyBackup} setBusy={setBusyBackup} />
         </section>
       </div>
+    </div>
+  );
+}
+
+function HistoryImportRow({ busy, setBusy }: { busy: boolean; setBusy: (b: boolean) => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const raw = await file.text();
+      const res = await importScrobbleHistoryJson(raw);
+      toast(`Imported ${res.imported} listens into Stats & Taste Graph${res.skipped ? ` (${res.skipped} duplicates skipped)` : ''}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'History import failed');
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = '';
+    }
+  };
+  return (
+    <div className={settingsUi.controlRow}>
+      <span className={settingsUi.rowIcon} aria-hidden="true">
+        <History size={18} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className={settingsUi.rowLabel}>Import ListenBrainz / Last.fm History</div>
+        <div className="type-caption-1 text-secondary">
+          Feed exported ListenBrainz JSON/NDJSON or Last.fm JSON history directly into Stats and your Taste Graph.
+        </div>
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        className={settingsUi.secondaryButton}
+        onClick={() => inputRef.current?.click()}
+      >
+        Import JSON
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="application/json,.json,.jsonl"
+        className="hidden"
+        onChange={(e) => void handleFile(e.target.files?.[0])}
+      />
     </div>
   );
 }

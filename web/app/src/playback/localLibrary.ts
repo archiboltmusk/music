@@ -3,6 +3,7 @@ import type { Track } from '@/data/music/types';
 export const LOCAL_DB_NAME = 'bitchord-local';
 export const LOCAL_STORE_NAME = 'tracks';
 export const LOCAL_PREFIX = 'local:';
+export const LOCAL_PATH_PREFIX = 'localpath:';
 
 const SUPPORTED_EXTENSIONS = new Set([
   '.mp3',
@@ -30,12 +31,57 @@ export interface LocalTrackRecord {
   fileName: string;
 }
 
+export interface WatchedFolderTrack {
+  id: string;
+  videoId: string;
+  filePath: string;
+  fileName: string;
+  folderPath: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  sizeBytes: number;
+  modifiedMs: number;
+}
+
 interface StoredLocalTrack extends LocalTrackRecord {
   blob: Blob;
 }
 
 export function isLocalVideoId(videoId: string | null | undefined): boolean {
   return typeof videoId === 'string' && videoId.startsWith(LOCAL_PREFIX);
+}
+
+export function isLocalPathVideoId(videoId: string | null | undefined): boolean {
+  return typeof videoId === 'string' && videoId.startsWith(LOCAL_PATH_PREFIX);
+}
+
+export function localPathRecordToTrack(record: { videoId: string; title: string; artist: string; album: string | null }): Track {
+  return {
+    videoId: record.videoId,
+    title: record.title,
+    artists: [{ name: record.artist, id: null }],
+    album: record.album ? { name: record.album, id: null } : null,
+    durationSec: null,
+    explicit: false,
+    thumbnail: null,
+    index: null,
+    plays: null,
+  };
+}
+
+export function getLocalPathStreamUrl(videoId: string): { url: string; filePath: string; fileName: string; title: string; artist: string } | null {
+  if (!isLocalPathVideoId(videoId)) return null;
+  const filePath = decodeURIComponent(videoId.slice(LOCAL_PATH_PREFIX.length));
+  const fileName = filePath.split(/[\\/]/).pop() || 'audio';
+  const { title, artist } = parseAudioFilename(fileName);
+  return {
+    url: `bitchord-media://bitchord-ext.local/ext/local/file?p=${encodeURIComponent(filePath)}`,
+    filePath,
+    fileName,
+    title,
+    artist,
+  };
 }
 
 export function isSupportedAudioFile(fileName: string, mimeType?: string): boolean {

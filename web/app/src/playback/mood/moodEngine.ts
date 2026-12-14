@@ -38,9 +38,18 @@ export interface AcousticMoodVector {
   energy: number;
   /** 0-1 musical positivity (0 = melancholic/minor, 1 = bright/major). */
   valence: number;
+  /** 0-1 spectral brightness (high-frequency content). */
+  brightness?: number;
+  /** 0-1 percussive transient density. */
+  percussiveness?: number;
   /** Whether values came from real audio analysis vs. metadata prior. */
   analyzed: boolean;
   updatedAt: number;
+}
+
+export interface DeviceRewardStats {
+  alpha: number;
+  beta: number;
 }
 
 export interface TrackRewardRecord {
@@ -51,6 +60,7 @@ export interface TrackRewardRecord {
   skips: number;
   lastPlayedAt: number;
   lastTimeBucket: TimeOfDayBucket;
+  deviceRewards?: Record<string, DeviceRewardStats>;
   track?: Track;
 }
 
@@ -263,6 +273,8 @@ export function fingerprintFromAnalysis(
     bpm: number | null;
     camelot: { num: number; letter: 'A' | 'B' } | null;
     energy: number;
+    brightness?: number;
+    percussiveness?: number;
   },
 ): AcousticMoodVector {
   const camelotKey = analysis.camelot ? `${analysis.camelot.num}${analysis.camelot.letter}` : null;
@@ -276,6 +288,8 @@ export function fingerprintFromAnalysis(
     camelotKey,
     energy,
     valence,
+    ...(analysis.brightness !== undefined ? { brightness: clamp01(analysis.brightness) } : {}),
+    ...(analysis.percussiveness !== undefined ? { percussiveness: clamp01(analysis.percussiveness) } : {}),
     analyzed: true,
     updatedAt: Date.now(),
   };
@@ -319,10 +333,18 @@ export function classifyListenOutcome(elapsedSec: number, durationSec: number | 
 /**
  * BaRT-style reward loop + CoSeRNN rolling session vector update.
  */
+function normalizeDeviceKey(device?: string): string | null {
+  if (!device) return null;
+  const trimmed = device.trim().toLowerCase();
+  if (!trimmed || trimmed === 'default' || trimmed === 'system default') return null;
+  return trimmed;
+}
+
 export function recordMoodFeedback(
   track: Track,
   outcome: FeedbackOutcome,
   now: Date = new Date(),
+  outputDevice?: string,
 ): MoodProfileState {
   const state = loadMoodProfile();
   const fp = getMoodFingerprint(track, state);
@@ -386,12 +408,25 @@ export function recordMoodFeedback(
       break;
   }
 
+  const deviceKey = normalizeDeviceKey(outputDevice);
+  const deviceRewards = existing.deviceRewards ? { ...existing.deviceRewards } : undefined;
+  let nextDeviceRewards = deviceRewards;
+  if (deviceKey) {
+    nextDeviceRewards ??= {};
+    const prevDev = nextDeviceRewards[deviceKey] ?? { alpha: 1.5, beta: 1.5 };
+    nextDeviceRewards[deviceKey] = {
+      alpha: clamp(prevDev.alpha + alphaDelta, 0.5, 40),
+      beta: clamp(prevDev.beta + betaDelta, 0.5, 40),
+    };
+  }
+
   state.rewards[track.videoId] = {
     ...existing,
     alpha: clamp(existing.alpha + alphaDelta, 0.5, 40),
     beta: clamp(existing.beta + betaDelta, 0.5, 40),
     lastPlayedAt: now.getTime(),
     lastTimeBucket: bucket,
+    ...(nextDeviceRewards ? { deviceRewards: nextDeviceRewards } : {}),
     track,
   };
 
@@ -527,9 +562,24 @@ function transitionSmoothness(candidate: AcousticMoodVector, prev: AcousticMoodV
     const minGap = Math.min(direct, half, double);
     bpmContinuity = clamp01(1 - minGap / 38);
   }
+  const hasTimbre =
+    candidate.brightness !== undefined &&
+    prev.brightness !== undefined &&
+    candidate.percussiveness !== undefined &&
+    prev.percussiveness !== undefined;
+  const timbreContinuity = hasTimbre
+    ? clamp01(
+        1 -
+          Math.abs(candidate.brightness! - prev.brightness!) * 0.55 -
+          Math.abs(candidate.percussiveness! - prev.percussiveness!) * 0.45,
+      )
+    : null;
   const harmonicScore = camelotCompatibility(candidate.camelotKey, prev.camelotKey);
   const harmonic = harmonicScore !== null && harmonicScore >= 0.8;
-  const base = clamp01(1 - energyGap * 0.85 - valenceGap * 0.45) * 0.55 + bpmContinuity * 0.3;
+  let base = clamp01(1 - energyGap * 0.85 - valenceGap * 0.45) * 0.55 + bpmContinuity * 0.3;
+  if (timbreContinuity !== null) {
+    base = base * 0.85 + timbreContinuity * 0.1275;
+  }
   const score = harmonicScore !== null ? base + harmonicScore * 0.15 : base / 0.85;
   return { score: clamp01(score), harmonic };
 }
@@ -617,6 +667,8 @@ export interface RankAutoplayOptions {
   discoveryRatio?: number;
   /** Surface underrated (<250K plays) & unplayed-artist gems before they hit mainstream. */
   gemHunter?: boolean;
+  /** Current audio output device name/id for context-aware reward blending. */
+  outputDevice?: string;
   now?: Date;
   rng?: () => number;
 }
@@ -704,6 +756,7 @@ export function buildMoodRankedAutoplayDetailed({
   energyArc = 'steady',
   discoveryRatio = 0.2,
   gemHunter = false,
+  outputDevice,
   now = new Date(),
   rng = Math.random,
 }: RankAutoplayOptions): RankedAutoplayTrack[] {
@@ -711,7 +764,9 @@ export function buildMoodRankedAutoplayDetailed({
   const state = loadMoodProfile();
   const nowMs = now.getTime();
   const bucket = getTimeOfDayBucket(now);
+  const deviceKey = normalizeDeviceKey(outputDevice);
   const baseTarget = activeTarget(mood, state, bucket, nowMs);
+  const hasFreshSession = Boolean(state.session && state.session.sampleCount >= 2 && nowMs - state.session.updatedAt <= 4 * 60 * 60 * 1000);
   const coldStartBoost =
     mood === 'auto' && energyArc === 'steady' && !gemHunter && (!state.session || state.session.sampleCount < 3) ? 0.06 : 0;
   const skipPivotBoost = sessionConsecutiveSkips >= 2 ? 0.18 : 0;
@@ -753,14 +808,19 @@ export function buildMoodRankedAutoplayDetailed({
 
   if (!pool.length) return [];
 
-  // Stage 2: Score each candidate with Mood Match + Decayed Artist Affinity + Thompson Sampling + Gem Score.
+  // Stage 2: Score each candidate with Mood Match + Decayed Artist Affinity + Device-Aware Thompson Sampling + Mere-Exposure + Gem Score.
   const scored = pool.map(({ track, poolSource }) => {
     const fp = getMoodFingerprint(track, state);
     const reward = state.rewards[track.videoId];
     const rDecay = decayFactor(reward?.lastPlayedAt, nowMs);
     const alpha = reward ? 1.5 + (reward.alpha - 1.5) * rDecay : 1.5;
     const beta = reward ? 1.5 + (reward.beta - 1.5) * rDecay : 1.5;
-    const thompson = sampleBeta(alpha, beta, rng);
+    const globalThompson = sampleBeta(alpha, beta, rng);
+    const devStat = deviceKey ? reward?.deviceRewards?.[deviceKey] : undefined;
+    const devThompson = devStat
+      ? sampleBeta(1.5 + (devStat.alpha - 1.5) * rDecay, 1.5 + (devStat.beta - 1.5) * rDecay, rng)
+      : null;
+    const thompson = devThompson !== null ? globalThompson * 0.6 + devThompson * 0.4 : globalThompson;
     const uncertaintyBonus = clamp01(1 / (alpha + beta));
 
     const artists = [...artistSet(artistLine(track))];
@@ -774,8 +834,16 @@ export function buildMoodRankedAutoplayDetailed({
         : 0;
     const sessionSkipPenalty =
       (sessionSkippedTracks.has(track.videoId) ? 0.85 : 0) +
-      artists.reduce((max, a) => Math.max(max, (sessionSkippedArtists.get(a) ?? 0) * 0.32), 0);
+      artists.reduce((max, a) => Math.max(max, (sessionSkippedArtists.get(a) ?? 0) * 0.48), 0);
     const cooldownPenalty = recentlyPlayedPenalty(reward?.lastPlayedAt, nowMs, poolSource === 'memory');
+    const mereExposureBoost =
+      reward &&
+      reward.skips === 1 &&
+      reward.plays === 0 &&
+      !sessionSkippedTracks.has(track.videoId) &&
+      nowMs - reward.lastPlayedAt >= 48 * 3_600_000
+        ? 0.08
+        : 0;
     const dominantScript = sessionScriptFamily(existing);
     const trackScript = detectScriptFamily(`${track.title} ${artistLine(track)}`);
     const scriptBoost = dominantScript ? (trackScript === dominantScript ? 0.24 : -0.16) : 0;
@@ -798,6 +866,10 @@ export function buildMoodRankedAutoplayDetailed({
       isGem = true;
     }
 
+    const isDiscoveryCandidate = poolSource === 'radio' && !reward && Math.abs(affinity) < 0.15;
+    const isFamiliarFavorite = poolSource === 'memory' || alpha > beta + 0.6;
+    const isFamiliarAnchor = !isDiscoveryCandidate && (alpha > beta + 0.4 || affinity > 0.3);
+
     const exploreScore = thompson * 0.5 + uncertaintyBonus * 0.5;
     return {
       track,
@@ -810,14 +882,18 @@ export function buildMoodRankedAutoplayDetailed({
       exploreScore,
       sessionSkipPenalty,
       cooldownPenalty,
+      mereExposureBoost,
       scriptBoost,
       playCount,
       gemBoost,
       isGem,
+      isDiscoveryCandidate,
+      isFamiliarFavorite,
+      isFamiliarAnchor,
     };
   });
 
-  // Stage 3: Greedy sequential re-ranking for artist spacing, harmonic compatibility, & energy arc.
+  // Stage 3: Greedy sequential re-ranking for artist spacing, ISO trajectory, Novelty Sandwich, Peak-End pacing, & harmonic matching.
   const out: RankedAutoplayTrack[] = [];
   const remaining = [...scored];
   const recentArtistHistory: string[][] = [];
@@ -827,11 +903,24 @@ export function buildMoodRankedAutoplayDetailed({
   }
   let prevFp: AcousticMoodVector | null = lastExisting ? getMoodFingerprint(lastExisting, state) : null;
   let memoryUsed = 0;
+  let lastWasDiscovery = false;
   const maxMemorySlots = Math.max(1, Math.floor(limit * 0.2));
   const smoothnessWeight = mood === 'auto' ? 0.28 : 0.14;
 
   while (out.length < limit && remaining.length > 0) {
-    const stepTarget = arcAdjustedTarget(baseTarget, energyArc, out.length);
+    // ISO-Principle gradual mood trajectory: bridge from active session vector toward explicit target over steps 0..2.
+    let isoBase = baseTarget;
+    if (mood !== 'auto' && hasFreshSession && state.session && out.length <= 2) {
+      const isoBlend = Math.min(1, (out.length + 2) / 4);
+      isoBase = {
+        ...baseTarget,
+        energy: clamp01(state.session.energy * (1 - isoBlend) + baseTarget.energy * isoBlend),
+        valence: clamp01(state.session.valence * (1 - isoBlend) + baseTarget.valence * isoBlend),
+        bpm: state.session.bpm * (1 - isoBlend) + baseTarget.bpm * isoBlend,
+      };
+    }
+    const stepTarget = arcAdjustedTarget(isoBase, energyArc, out.length);
+    const hasFamiliarAnchorAvailable = remaining.some((r) => r.isFamiliarAnchor);
     let bestIdx = 0;
     let bestTotal = -Infinity;
     let bestSmooth = { score: 0.7, harmonic: false };
@@ -843,11 +932,26 @@ export function buildMoodRankedAutoplayDetailed({
       const moodWeight = mood === 'auto' ? 0.62 : 0.74;
       const thompsonWeight = mood === 'auto' ? 0.2 : 0.1;
       const exploitScore = moodScore * moodWeight + clamp01((item.affinity + 3) / 6) * 0.16 + item.thompson * thompsonWeight;
+
+      // Novelty Sandwich (Wundt curve): gently avoid consecutive unfamiliar tracks when a familiar anchor is available; reward familiar anchor right after discovery.
+      let pacingBoost = 0;
+      if (lastWasDiscovery && item.isDiscoveryCandidate && hasFamiliarAnchorAvailable) {
+        pacingBoost -= 0.18;
+      } else if (lastWasDiscovery && item.isFamiliarAnchor) {
+        pacingBoost += 0.22;
+      }
+      // Peak-End Pacing: subtly favor proven favorites in slots 2..4.
+      if (out.length >= 2 && out.length <= 4 && item.isFamiliarFavorite) {
+        pacingBoost += 0.1;
+      }
+
       const baseScore =
         exploitScore * exploitWeight +
         item.exploreScore * exploreWeight +
         item.gemBoost +
         item.scriptBoost +
+        item.mereExposureBoost +
+        pacingBoost +
         (item.poolSource === 'radio' ? 0.06 : 0) -
         item.sessionSkipPenalty -
         item.cooldownPenalty;
@@ -904,6 +1008,7 @@ export function buildMoodRankedAutoplayDetailed({
     taken.push(chosen.track);
     recentArtistHistory.push(chosen.artists);
     prevFp = chosen.fp;
+    lastWasDiscovery = chosen.isDiscoveryCandidate;
   }
 
   return out;

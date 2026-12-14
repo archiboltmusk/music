@@ -18,6 +18,8 @@ export interface ScrobblingSettings {
   lastfmUsername: string;
   listenbrainzEnabled: boolean;
   listenbrainzToken: string;
+  listenbrainzUsername: string;
+  listenbrainzEndpoint: string;
   scrobbleCount: number;
 }
 
@@ -27,6 +29,8 @@ interface ScrobblingState extends ScrobblingSettings {
   disconnectLastfm: () => void;
   setListenbrainzEnabled: (enabled: boolean) => void;
   setListenbrainzToken: (token: string) => void;
+  setListenbrainzUsername: (username: string) => void;
+  setListenbrainzEndpoint: (endpoint: string) => void;
   bumpScrobbleCount: () => void;
 }
 
@@ -38,6 +42,8 @@ const DEFAULTS: ScrobblingSettings = {
   lastfmUsername: '',
   listenbrainzEnabled: false,
   listenbrainzToken: '',
+  listenbrainzUsername: '',
+  listenbrainzEndpoint: '',
   scrobbleCount: 0,
 };
 
@@ -60,6 +66,8 @@ function save(state: ScrobblingSettings): void {
     lastfmUsername,
     listenbrainzEnabled,
     listenbrainzToken,
+    listenbrainzUsername,
+    listenbrainzEndpoint,
     scrobbleCount,
   } = state;
   localStorage.setItem(
@@ -72,6 +80,8 @@ function save(state: ScrobblingSettings): void {
       lastfmUsername,
       listenbrainzEnabled,
       listenbrainzToken,
+      listenbrainzUsername,
+      listenbrainzEndpoint,
       scrobbleCount,
     }),
   );
@@ -102,6 +112,16 @@ export const useScrobbling = create<ScrobblingState>()((set, get) => ({
 
   setListenbrainzToken(listenbrainzToken) {
     set({ listenbrainzToken: listenbrainzToken.trim() });
+    save(get());
+  },
+
+  setListenbrainzUsername(listenbrainzUsername) {
+    set({ listenbrainzUsername: listenbrainzUsername.trim() });
+    save(get());
+  },
+
+  setListenbrainzEndpoint(listenbrainzEndpoint) {
+    set({ listenbrainzEndpoint: listenbrainzEndpoint.trim() });
     save(get());
   },
 
@@ -200,7 +220,20 @@ export function shouldScrobbleAt(listenedSec: number, durationSec?: number | nul
 }
 
 const LASTFM_ENDPOINT = 'https://ws.audioscrobbler.com/2.0/';
-const LISTENBRAINZ_ENDPOINT = 'https://api.listenbrainz.org/1/submit-listens';
+const LISTENBRAINZ_DEFAULT_BASE = 'https://api.listenbrainz.org';
+
+export function resolveListenBrainzBaseUrl(customEndpoint?: string): string {
+  const raw = (customEndpoint ?? useScrobbling.getState().listenbrainzEndpoint ?? '').trim();
+  if (!raw) return LISTENBRAINZ_DEFAULT_BASE;
+  return raw.replace(/\/1\/submit-listens\/?$/, '').replace(/\/+$/, '');
+}
+
+export function resolveListenBrainzSubmitUrl(customEndpoint?: string): string {
+  const raw = (customEndpoint ?? useScrobbling.getState().listenbrainzEndpoint ?? '').trim();
+  if (!raw) return `${LISTENBRAINZ_DEFAULT_BASE}/1/submit-listens`;
+  if (/\/1\/submit-listens\/?$/.test(raw)) return raw.replace(/\/+$/, '');
+  return `${raw.replace(/\/+$/, '')}/1/submit-listens`;
+}
 
 export async function lastfmGetMobileSession(
   apiKey: string,
@@ -226,6 +259,108 @@ export async function lastfmGetMobileSession(
     throw new Error(json.message || `Last.fm auth failed (${res.status})`);
   }
   return json.session;
+}
+
+export function lastfmAuthUrl(apiKey: string): string {
+  return `https://www.last.fm/api/auth/?api_key=${encodeURIComponent(apiKey.trim())}&cb=${encodeURIComponent('bitchord://auth/lastfm')}`;
+}
+
+export async function lastfmGetWebSession(
+  apiKey: string,
+  apiSecret: string,
+  token: string,
+): Promise<{ key: string; name: string }> {
+  const params: Record<string, string> = {
+    method: 'auth.getSession',
+    api_key: apiKey.trim(),
+    token: token.trim(),
+  };
+  const api_sig = signLastfmParams(params, apiSecret.trim());
+  const url = `${LASTFM_ENDPOINT}?${new URLSearchParams({ ...params, api_sig, format: 'json' }).toString()}`;
+  const res = await fetch(url);
+  const json = (await res.json()) as { session?: { key: string; name: string }; message?: string };
+  if (!res.ok || !json.session?.key) {
+    throw new Error(json.message || `Last.fm web auth failed (${res.status})`);
+  }
+  return json.session;
+}
+
+export async function testLastfmConnection(): Promise<{ ok: boolean; detail: string }> {
+  const state = useScrobbling.getState();
+  if (!state.lastfmApiKey.trim()) return { ok: false, detail: 'Missing API Key' };
+  const params: Record<string, string> = state.lastfmUsername
+    ? { method: 'user.getInfo', api_key: state.lastfmApiKey.trim(), user: state.lastfmUsername.trim() }
+    : { method: 'chart.getTopTracks', api_key: state.lastfmApiKey.trim(), limit: '1' };
+  const url = `${LASTFM_ENDPOINT}?${new URLSearchParams({ ...params, format: 'json' }).toString()}`;
+  const res = await fetch(url);
+  const json = (await res.json()) as { user?: { name?: string }; tracks?: unknown; message?: string };
+  if (!res.ok || json.message) return { ok: false, detail: json.message || `HTTP ${res.status}` };
+  return { ok: true, detail: json.user?.name ? `Verified ${json.user.name}` : 'API Key verified' };
+}
+
+export async function testListenBrainzConnection(): Promise<{ ok: boolean; username?: string; detail: string }> {
+  const { listenbrainzToken, listenbrainzEndpoint, setListenbrainzUsername } = useScrobbling.getState();
+  const token = listenbrainzToken.trim();
+  if (!token) return { ok: false, detail: 'Missing user token' };
+  const base = resolveListenBrainzBaseUrl(listenbrainzEndpoint);
+  const res = await fetch(`${base}/1/validate-token`, {
+    headers: { Authorization: `Token ${token}` },
+  });
+  const json = (await res.json()) as { valid?: boolean; user_name?: string; message?: string };
+  if (!res.ok || !json.valid) return { ok: false, detail: json.message || 'Invalid token' };
+  if (json.user_name) setListenbrainzUsername(json.user_name);
+  return { ok: true, username: json.user_name, detail: json.user_name ? `Connected as ${json.user_name}` : 'Token valid' };
+}
+
+export interface ListenBrainzCloudStats {
+  username: string;
+  totalListens: number | null;
+  topArtists: Array<{ name: string; count: number }>;
+  topRecordings: Array<{ title: string; artist: string; count: number }>;
+}
+
+export async function fetchListenBrainzUserStats(explicitUsername?: string): Promise<ListenBrainzCloudStats | null> {
+  const state = useScrobbling.getState();
+  let username = (explicitUsername ?? state.listenbrainzUsername).trim();
+  if (!username && state.listenbrainzToken.trim()) {
+    const check = await testListenBrainzConnection().catch(() => null);
+    if (check?.ok && check.username) username = check.username;
+  }
+  if (!username) return null;
+  const base = resolveListenBrainzBaseUrl(state.listenbrainzEndpoint);
+  const encoded = encodeURIComponent(username);
+  const fetchOpt = async <T>(url: string): Promise<T | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const [countRes, artistsRes, recordingsRes] = await Promise.all([
+    fetchOpt<{ payload?: { count?: number } }>(`${base}/1/user/${encoded}/listen-count`),
+    fetchOpt<{ payload?: { artists?: Array<{ artist_name?: string; listen_count?: number }> } }>(
+      `${base}/1/stats/user/${encoded}/artists?range=this_month&count=8`,
+    ),
+    fetchOpt<{ payload?: { recordings?: Array<{ track_name?: string; artist_name?: string; listen_count?: number }> } }>(
+      `${base}/1/stats/user/${encoded}/recordings?range=this_month&count=8`,
+    ),
+  ]);
+  return {
+    username,
+    totalListens: countRes?.payload?.count ?? null,
+    topArtists: (artistsRes?.payload?.artists ?? [])
+      .filter((a) => a.artist_name)
+      .map((a) => ({ name: a.artist_name!, count: a.listen_count ?? 0 })),
+    topRecordings: (recordingsRes?.payload?.recordings ?? [])
+      .filter((r) => r.track_name && r.artist_name)
+      .map((r) => ({ title: r.track_name!, artist: r.artist_name!, count: r.listen_count ?? 0 })),
+  };
 }
 
 async function postLastfm(params: Record<string, string>, secret: string): Promise<void> {
@@ -267,7 +402,7 @@ export async function updateNowPlaying(track: ScrobbleTrackInfo): Promise<void> 
       metadata.additional_info = { duration_ms: Math.round(track.durationSec * 1000), media_player: 'BitChord' };
     }
     tasks.push(
-      fetch(LISTENBRAINZ_ENDPOINT, {
+      fetch(resolveListenBrainzSubmitUrl(state.listenbrainzEndpoint), {
         method: 'POST',
         headers: {
           Authorization: `Token ${state.listenbrainzToken}`,
@@ -318,7 +453,7 @@ export async function submitScrobble(track: ScrobbleTrackInfo, timestampSec: num
       metadata.additional_info = { duration_ms: Math.round(track.durationSec * 1000), media_player: 'BitChord' };
     }
     tasks.push(
-      fetch(LISTENBRAINZ_ENDPOINT, {
+      fetch(resolveListenBrainzSubmitUrl(state.listenbrainzEndpoint), {
         method: 'POST',
         headers: {
           Authorization: `Token ${state.listenbrainzToken}`,

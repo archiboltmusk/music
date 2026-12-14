@@ -218,11 +218,26 @@ export interface AddonAuthState {
 }
 
 /** Native OS audio hardware status (macOS CoreAudio HAL). */
+export type AudioTransportType = 'built-in' | 'bluetooth' | 'usb' | 'airplay' | 'hdmi' | 'virtual' | 'unknown';
+
+export interface AudioOutputDeviceInfo {
+  deviceId: number;
+  deviceName: string;
+  transportType: AudioTransportType;
+  isDefault: boolean;
+  isBluetooth: boolean;
+  isAirPods: boolean;
+  supportedSampleRates: number[];
+}
+
 export interface AudioHardwareStatus {
   supported: boolean;
   platform: string;
   deviceId: number;
   deviceName: string;
+  transportType?: AudioTransportType;
+  isBluetooth?: boolean;
+  isAirPods?: boolean;
   nominalSampleRateHz: number;
   supportedSampleRates: number[];
   exclusiveMode: boolean;
@@ -230,11 +245,26 @@ export interface AudioHardwareStatus {
   error?: string | null;
 }
 
+export interface NativePlaybackState {
+  active: boolean;
+  playing: boolean;
+  positionSec: number;
+  durationSec: number;
+  sampleRateHz: number;
+  channels: number;
+  bitExact: boolean;
+  eqEnabled: boolean;
+  decoder: 'ffmpeg-coreaudio' | 'none';
+  error?: string | null;
+}
+
 /** Pushed by the extension over the event channel (`Bridge.subscribe`). */
 export type BridgeEvent =
   | { event: 'yt.authState'; data: YtAuthState }
   | { event: 'spotify.authState'; data: SpotifyAuthState }
-  | { event: 'discord.state'; data: DiscordState };
+  | { event: 'discord.state'; data: DiscordState }
+  | { event: 'audio.playbackState'; data: NativePlaybackState }
+  | { event: 'audio.playbackEnded'; data: { url: string } };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {
@@ -393,6 +423,10 @@ export interface BridgeMethods {
   };
   /** Query native OS audio output device status and supported sample rates. */
   'audio.status': { params: Record<string, never>; result: AudioHardwareStatus };
+  /** List all available native OS audio output devices (macOS CoreAudio HAL). */
+  'audio.listDevices': { params: Record<string, never>; result: { devices: AudioOutputDeviceInfo[] } };
+  /** Switch the default OS audio output device by CoreAudio deviceId. */
+  'audio.setDefaultDevice': { params: { deviceId: number }; result: AudioHardwareStatus };
   /** Switch the OS output device's nominal sample rate to match the playing track. */
   'audio.setSampleRate': { params: { sampleRateHz: number }; result: AudioHardwareStatus };
   /** Claim or release exclusive CoreAudio DAC access (Hog Mode). */
@@ -401,6 +435,38 @@ export interface BridgeMethods {
   'audio.setHardwareVolume': { params: { volume: number }; result: AudioHardwareStatus };
   /** Restore original OS sample rate and release exclusive mode. */
   'audio.restore': { params: Record<string, never>; result: AudioHardwareStatus };
+  /** Start native FFmpeg -> CoreAudio playback at the track's sample rate. */
+  'audio.playNative': {
+    params: {
+      url: string;
+      sampleRateHz?: number;
+      startSec?: number;
+      durationSec?: number;
+      volume?: number;
+      eqBands?: number[];
+      eqEnabled?: boolean;
+    };
+    result: NativePlaybackState;
+  };
+  /** Pause native CoreAudio playback. */
+  'audio.pauseNative': { params: Record<string, never>; result: NativePlaybackState };
+  /** Resume native CoreAudio playback. */
+  'audio.resumeNative': { params: Record<string, never>; result: NativePlaybackState };
+  /** Seek native CoreAudio playback to a timestamp in seconds. */
+  'audio.seekNative': { params: { positionSec: number }; result: NativePlaybackState };
+  /** Stop native CoreAudio playback and release FFmpeg worker. */
+  'audio.stopNative': { params: Record<string, never>; result: NativePlaybackState };
+  /** Queue the next track URL for gapless CoreAudio handoff when the current stream ends. */
+  'audio.queueNextNative': {
+    params: { url: string; sampleRateHz?: number; durationSec?: number };
+    result: NativePlaybackState;
+  };
+  /** Query current native CoreAudio playback state. */
+  'audio.playbackState': { params: Record<string, never>; result: NativePlaybackState };
+  /** Update 10-band native CoreAudio EQ gains and enable state. */
+  'audio.setNativeEq': { params: { eqBands: number[]; eqEnabled: boolean }; result: NativePlaybackState };
+  /** Set native CoreAudio engine output gain (0..1). */
+  'audio.setNativeVolume': { params: { volume: number }; result: NativePlaybackState };
 }
 
 export type BridgeMethod = keyof BridgeMethods;

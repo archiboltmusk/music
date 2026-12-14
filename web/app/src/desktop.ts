@@ -44,6 +44,25 @@ export interface ThumbarState {
   repeat: 'off' | 'all' | 'one';
 }
 
+export interface WatchedFolderTrackInfo {
+  videoId: string;
+  filePath: string;
+  fileName: string;
+  title: string;
+  artist: string;
+  album: string;
+  sizeBytes: number;
+  modifiedMs: number;
+  mime: string;
+}
+
+export interface WatchedFolderState {
+  folders: string[];
+  tracks: WatchedFolderTrackInfo[];
+  scanning: boolean;
+  lastScanAt: number | null;
+}
+
 interface DesktopApi {
   platform: string;
   settings: {
@@ -61,6 +80,10 @@ interface DesktopApi {
     save(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
     /** Shows a saved file in the file manager (the folder, given null). */
     reveal(path: string | null): Promise<boolean>;
+    /** Saves an offline track into Music/BitChord/watch-sync for Apple Watch transfer. */
+    saveToWatchSync?(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
+    /** Opens Music/BitChord/watch-sync in Finder. */
+    revealWatchSync?(): Promise<boolean>;
   };
   config?: {
     get(): Promise<Record<string, unknown>>;
@@ -71,7 +94,52 @@ interface DesktopApi {
     set(state: SavedPlayback): Promise<SavedPlayback | null>;
     saveNow(state: SavedPlayback): void;
     updateThumbar?(state: ThumbarState): void;
+    updateNowPlaying?(meta: {
+      title?: string | null;
+      artist?: string | null;
+      album?: string | null;
+      artworkUrl?: string | null;
+      durationSec?: number;
+      positionSec?: number;
+      playing: boolean;
+      playbackRate?: number;
+      format?: string | null;
+      outputDevice?: string | null;
+      sampleRateHz?: number | null;
+      mood?: string | null;
+      automix?: boolean;
+      lyricLine?: string | null;
+    }): void;
     onThumbarAction?(callback: (action: ThumbarAction) => void): () => void;
+    onRemoteSeek?(callback: (positionSec: number) => void): () => void;
+  };
+  power?: {
+    state(): Promise<{ onBattery: boolean; hidden: boolean } | null>;
+    onChange(callback: (state: { onBattery: boolean; hidden: boolean }) => void): () => void;
+  };
+  deepLinks?: {
+    onAction(callback: (action: { type: string; value?: string }) => void): () => void;
+  };
+  localFolders?: {
+    list(): Promise<WatchedFolderState>;
+    pickAndAdd(): Promise<WatchedFolderState>;
+    remove(folderPath: string): Promise<WatchedFolderState>;
+    rescan(): Promise<WatchedFolderState>;
+    onChanged(callback: (state: WatchedFolderState) => void): () => void;
+  };
+  lyrics?: {
+    fetchWeb(
+      title: string,
+      artist: string,
+    ): Promise<{ ok: boolean; lines?: string; sourceName?: string; sourceUrl?: string; error?: string }>;
+    toggleOverlay(): Promise<boolean>;
+    updateOverlay(payload: {
+      title?: string | null;
+      artist?: string | null;
+      currentLine?: string | null;
+      nextLine?: string | null;
+      playing?: boolean;
+    }): void;
   };
   windowControls?: WindowControls;
   window?: DesktopWindow;

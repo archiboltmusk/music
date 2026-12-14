@@ -2,9 +2,9 @@
   "name": "@bitchord/desktop",
   "private": true,
   "version": "1.10.0",
-  "description": "BitChord for Windows, macOS and Linux",
-  "author": "Kushagra Singh",
-  "homepage": "https://bitchord.in",
+  "description": "Music for Windows, macOS and Linux",
+  "author": "archiboltmusk",
+  "homepage": "https://github.com/archiboltmusk/music",
   "main": "out/main.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",

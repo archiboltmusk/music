@@ -1,14 +1,14 @@
 // First: the `browser` global the extension's lib code expects.
 import { chromeUserAgent, EXTENSION_ORIGIN, extensionStorage, setTabsHost } from './browserShim';
 
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, powerSaveBlocker, protocol, screen, session, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, powerMonitor, powerSaveBlocker, protocol, screen, session, systemPreferences } from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { errorResponse, isBridgeRequest, okResponse, type BridgeEvent, type BridgeRequest, type Capability } from '@bitchord/shared/bridge';
 import { handleAddonRequest, isAddonRequest, mediaScheme, serveAddonMedia } from './addons';
 import { resolveYtDlpAudio } from './mediaFallback';
-import { disposeNativeAudio, handleAudioRequest, isAudioRequest } from './nativeAudio';
+import { disposeNativeAudio, handleAudioRequest, isAudioRequest, setNativePlaybackEventHandler, setNativeRemoteCommandHandler, updateNativeNowPlaying } from './nativeAudio';
 import * as discord from '../../extension/lib/discord';
 import { createCookieWatcher, createDispatcher } from '../../extension/lib/dispatch';
 import { LYRIC_ORIGINS } from '../../extension/lib/lyricHosts';
@@ -18,9 +18,12 @@ import { releaseMemoryWhileHidden } from './memory';
 import { closeToTray, flushDesktopSettings, onSessionEnd, settingsNow, setUpTray, updateTrayPlayback } from './tray';
 import { normalizeThumbarState, setUpThumbar, type ThumbarController } from './thumbar';
 import { ensureAppFolders } from './appPaths';
-import { revealDownload, saveDownload } from './downloads';
+import { revealDownload, revealWatchSync, saveDownload, saveWatchSyncTrack } from './downloads';
 import { configFlush, configGet, configSet } from './configStore';
+import { disposeWatchedFolders, initWatchedFolders, listWatchedFolderState, pickWatchedFolder, removeWatchedFolder, rescanWatchedFolders } from './localFolders';
+import { disposeLyricsOverlay, toggleLyricsOverlay, updateLyricsOverlay, type LyricsOverlayPayload } from './lyricsOverlay';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
+import { fetchWebLyrics } from './webLyrics';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
 
 
@@ -299,7 +302,7 @@ function createMainWindow(): void {
       : {}),
     minWidth: 760,
     minHeight: 560,
-    title: 'BitChord',
+    title: 'Music',
     show: false,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
@@ -361,7 +364,7 @@ function createMainWindow(): void {
     void dialog
       .showMessageBox(mainWindow, {
         type: 'warning',
-        title: 'BitChord is not responding',
+        title: 'Music is not responding',
         message: 'The player stopped responding.',
         buttons: ['Reload', 'Wait'],
         defaultId: 0,
@@ -428,7 +431,56 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-app.on('second-instance', showMainWindow);
+let pendingDeepLink: { type: string; value?: string } | null = null;
+
+function parseDeepLink(rawUrl: string): { type: string; value?: string } | null {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'bitchord:') return null;
+    const action = (u.hostname || u.pathname.replace(/^\/+/, '')).toLowerCase();
+    const path = u.pathname.replace(/^\/+/, '').toLowerCase();
+    if (action === 'auth' && path === 'lastfm') {
+      const token = u.searchParams.get('token') ?? '';
+      return token ? { type: 'lastfmAuthToken', value: token } : null;
+    }
+    const mood = u.searchParams.get('mood');
+    if (mood) return { type: 'setMood', value: mood };
+    if (action === 'toggle' || action === 'play' || action === 'pause') return { type: 'togglePlay' };
+    if (action === 'next') return { type: 'next' };
+    if (action === 'previous' || action === 'prev') return { type: 'previous' };
+    if (action === 'automix') return { type: 'toggleAutomix' };
+    if (action === 'search') {
+      const q = u.searchParams.get('q') ?? '';
+      return q ? { type: 'search', value: q } : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function dispatchDeepLink(rawUrl: string): void {
+  const parsed = parseDeepLink(rawUrl);
+  if (!parsed) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('bitchord-desktop:deep-link', parsed);
+  } else {
+    pendingDeepLink = parsed;
+  }
+}
+
+app.setAsDefaultProtocolClient('bitchord');
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  showMainWindow();
+  dispatchDeepLink(url);
+});
+
+app.on('second-instance', (_event, argv) => {
+  showMainWindow();
+  const link = argv.find((arg) => arg.startsWith('bitchord://'));
+  if (link) dispatchDeepLink(link);
+});
 
 /** The page's Settings → Desktop section (web/app/src/desktop.ts, through preload.ts). */
 async function serveDesktopSettings(): Promise<void> {
@@ -506,6 +558,26 @@ app.whenReady().then(async () => {
   serveBridge();
   await serveDesktopSettings();
   installMacMenu();
+  initWatchedFolders((state) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bitchord-local-folders:changed', state);
+  });
+  ipcMain.handle('bitchord-local-folders:list', (event) => (fromPage(event) ? listWatchedFolderState() : null));
+  ipcMain.handle('bitchord-local-folders:pick-add', (event) => (fromPage(event) ? pickWatchedFolder(mainWindow) : null));
+  ipcMain.handle('bitchord-local-folders:remove', (event, folderPath: unknown) =>
+    fromPage(event) && typeof folderPath === 'string' ? removeWatchedFolder(folderPath) : null,
+  );
+  ipcMain.handle('bitchord-local-folders:rescan', (event) => (fromPage(event) ? rescanWatchedFolders() : null));
+  ipcMain.handle('bitchord-lyrics:fetch-web', async (event, title: unknown, artist: unknown) =>
+    fromPage(event) && typeof title === 'string'
+      ? fetchWebLyrics(title, typeof artist === 'string' ? artist : '')
+      : { ok: false, error: 'Invalid request' },
+  );
+  ipcMain.handle('bitchord-lyrics:toggle-overlay', (event) => (fromPage(event) ? toggleLyricsOverlay() : false));
+  ipcMain.on('bitchord-lyrics:overlay-state', (event, payload: unknown) => {
+    if (fromPage(event) && payload && typeof payload === 'object') {
+      updateLyricsOverlay(payload as LyricsOverlayPayload);
+    }
+  });
 
   // The app's own folder in the user's Music directory, and its JSON config.
   ipcMain.handle('bitchord-app:get-root', (event) => (fromPage(event) ? ensureAppFolders() : null));
@@ -562,6 +634,10 @@ app.whenReady().then(async () => {
     fromPage(event) ? saveDownload(name, extension, bytes) : null,
   );
   ipcMain.handle('bitchord-downloads:reveal', (event, path: unknown) => (fromPage(event) ? revealDownload(path) : false));
+  ipcMain.handle('bitchord-downloads:save-watch-sync', (event, name: unknown, extension: unknown, bytes: unknown) =>
+    fromPage(event) ? saveWatchSyncTrack(name, extension, bytes) : null,
+  );
+  ipcMain.handle('bitchord-downloads:reveal-watch-sync', (event) => (fromPage(event) ? revealWatchSync() : false));
   ipcMain.handle('bitchord-config:get', (event) => (fromPage(event) ? configGet() : null));
   ipcMain.handle('bitchord-config:set', (event, patch: unknown) => {
     if (!fromPage(event)) return null;
@@ -576,8 +652,29 @@ app.whenReady().then(async () => {
     if (fromPage(event)) playbackSaveNow(state);
   });
 
-  // Windows taskbar hover controls, macOS tray/Dock controls, and sleep prevention.
+  // Windows taskbar hover controls, macOS tray/Dock controls, MediaPlayer Now Playing, and sleep prevention.
   thumbar = setUpThumbar(() => mainWindow);
+  setNativePlaybackEventHandler((ev) => {
+    if (ev.event === 'playbackState') {
+      broadcast({ event: 'audio.playbackState', data: ev.state });
+    } else if (ev.event === 'playbackEnded') {
+      broadcast({ event: 'audio.playbackEnded', data: { url: ev.url } });
+    }
+  });
+  setNativeRemoteCommandHandler((remote) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (remote.action === 'seek' && typeof remote.positionSec === 'number') {
+      mainWindow.webContents.send('bitchord-playback:remote-seek', remote.positionSec);
+      return;
+    }
+    if (remote.action === 'play' || remote.action === 'pause' || remote.action === 'togglePlay') {
+      mainWindow.webContents.send('bitchord-playback:thumbar-action', 'togglePlay');
+      return;
+    }
+    if (remote.action === 'next' || remote.action === 'previous') {
+      mainWindow.webContents.send('bitchord-playback:thumbar-action', remote.action);
+    }
+  });
   ipcMain.on('bitchord-playback:thumbar', (event, state: unknown) => {
     if (!fromPage(event)) return;
     thumbar?.update(state);
@@ -585,6 +682,62 @@ app.whenReady().then(async () => {
     const normalized = normalizeThumbarState(state);
     if (normalized) syncPowerSaveBlocker(normalized.playing);
   });
+  ipcMain.on('bitchord-playback:now-playing', (event, rawMeta: unknown) => {
+    if (!fromPage(event) || !rawMeta || typeof rawMeta !== 'object') return;
+    const meta = rawMeta as {
+      title?: string | null;
+      artist?: string | null;
+      album?: string | null;
+      artworkUrl?: string | null;
+      durationSec?: number;
+      positionSec?: number;
+      playing?: boolean;
+      playbackRate?: number;
+      format?: string | null;
+      outputDevice?: string | null;
+      sampleRateHz?: number | null;
+      mood?: string | null;
+      automix?: boolean;
+      lyricLine?: string | null;
+    };
+    updateTrayPlayback(undefined, {
+      title: meta.title ?? null,
+      artist: meta.artist ?? null,
+      format: meta.format ?? null,
+      outputDevice: meta.outputDevice ?? null,
+      sampleRateHz: meta.sampleRateHz ?? null,
+      mood: meta.mood ?? null,
+      automix: meta.automix,
+      lyricLine: meta.lyricLine ?? null,
+    });
+    updateNativeNowPlaying(
+      meta.title
+        ? {
+            title: meta.title,
+            artist: meta.artist ?? undefined,
+            album: meta.album ?? undefined,
+            artworkUrl: meta.artworkUrl ?? null,
+            durationSec: meta.durationSec,
+            positionSec: meta.positionSec,
+            playing: Boolean(meta.playing),
+            playbackRate: meta.playbackRate,
+          }
+        : null,
+    );
+  });
+
+  const currentPowerState = () => ({
+    onBattery: powerMonitor.isOnBatteryPower(),
+    hidden: !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized(),
+  });
+  const broadcastPowerState = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('bitchord-desktop:power-state', currentPowerState());
+    }
+  };
+  ipcMain.handle('bitchord-power:state', (event) => (fromPage(event) ? currentPowerState() : null));
+  powerMonitor.on('on-battery', broadcastPowerState);
+  powerMonitor.on('on-ac', broadcastPowerState);
 
   // Window full screen, backed by the OS (Windows API) rather than the page's
   // document.fullscreenElement, so it remembers and restores the windowed bounds.
@@ -652,6 +805,18 @@ app.whenReady().then(async () => {
   });
 
   createMainWindow();
+  if (mainWindow) {
+    mainWindow.on('hide', () => mainWindow?.webContents.send('bitchord-desktop:power-state', { onBattery: powerMonitor.isOnBatteryPower(), hidden: true }));
+    mainWindow.on('show', () => mainWindow?.webContents.send('bitchord-desktop:power-state', { onBattery: powerMonitor.isOnBatteryPower(), hidden: false }));
+    mainWindow.on('minimize', () => mainWindow?.webContents.send('bitchord-desktop:power-state', { onBattery: powerMonitor.isOnBatteryPower(), hidden: true }));
+    mainWindow.on('restore', () => mainWindow?.webContents.send('bitchord-desktop:power-state', { onBattery: powerMonitor.isOnBatteryPower(), hidden: false }));
+    mainWindow.webContents.on('did-finish-load', () => {
+      if (pendingDeepLink && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bitchord-desktop:deep-link', pendingDeepLink);
+        pendingDeepLink = null;
+      }
+    });
+  }
   registerGlobalMediaShortcuts();
   app.on('activate', showMainWindow);
 });
@@ -669,6 +834,32 @@ function registerGlobalMediaShortcuts(): void {
     ['CommandOrControl+Shift+Space', () => send('togglePlay')],
     ['CommandOrControl+Shift+Right', () => send('next')],
     ['CommandOrControl+Shift+Left', () => send('previous')],
+    [
+      'CommandOrControl+Shift+K',
+      () => {
+        showMainWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bitchord-desktop:deep-link', { type: 'quickSearch' });
+        }
+      },
+    ],
+    ['CommandOrControl+Shift+L', () => void toggleLyricsOverlay()],
+    [
+      'CommandOrControl+Shift+H',
+      () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bitchord-desktop:deep-link', { type: 'toggleLike' });
+        }
+      },
+    ],
+    [
+      'CommandOrControl+Shift+B',
+      () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bitchord-desktop:deep-link', { type: 'toggleBitPerfect' });
+        }
+      },
+    ],
   ];
   for (const [accel, handler] of bindings) {
     try {
@@ -685,6 +876,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   globalShortcut.unregisterAll();
+  disposeLyricsOverlay();
+  disposeWatchedFolders();
   disposeNativeAudio();
   if (mainWindow) saveWindowBounds(mainWindow);
   syncPowerSaveBlocker(false);

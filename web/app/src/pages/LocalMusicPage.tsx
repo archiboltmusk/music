@@ -1,11 +1,13 @@
-import { FolderOpen, HardDrive, ListPlus, Play, Search, Trash2, Upload } from 'lucide-react';
+import { FolderOpen, FolderPlus, HardDrive, ListPlus, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { desktop, type WatchedFolderState } from '@/desktop';
 import { toast } from '@/state/toast';
 import {
   clearLocalTracks,
   importLocalFiles,
   listLocalTracks,
+  localPathRecordToTrack,
   localRecordToTrack,
   removeLocalTrack,
   type LocalTrackRecord,
@@ -28,6 +30,7 @@ function formatDuration(sec: number | null): string {
 
 export default function LocalMusicPage() {
   const [tracks, setTracks] = useState<LocalTrackRecord[]>([]);
+  const [watchedState, setWatchedState] = useState<WatchedFolderState>({ folders: [], tracks: [], scanning: false, lastScanAt: null });
   const [query, setQuery] = useState('');
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -44,6 +47,13 @@ export default function LocalMusicPage() {
     void reload();
   }, []);
 
+  useEffect(() => {
+    const api = desktop?.localFolders;
+    if (!api) return;
+    void api.list().then(setWatchedState).catch(() => {});
+    return api.onChanged(setWatchedState);
+  }, []);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return tracks;
@@ -54,6 +64,27 @@ export default function LocalMusicPage() {
         t.fileName.toLowerCase().includes(q),
     );
   }, [tracks, query]);
+
+  const filteredWatched = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return watchedState.tracks;
+    return watchedState.tracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.album.toLowerCase().includes(q) ||
+        t.fileName.toLowerCase().includes(q),
+    );
+  }, [watchedState.tracks, query]);
+
+  const playAllWatched = (startIdx = 0) => {
+    if (!filteredWatched.length) return;
+    playTracks(
+      filteredWatched.map(localPathRecordToTrack),
+      startIdx,
+      { title: 'Watched Folders', type: 'other' },
+    );
+  };
 
   const handleImport = async (files: FileList | File[] | null) => {
     if (!files || !files.length) return;
@@ -154,6 +185,104 @@ export default function LocalMusicPage() {
           )}
         </div>
       </div>
+
+      {desktop?.localFolders && (
+        <section className="mb-5 rounded-[16px] border border-white/10 bg-white/[0.03] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="type-title-3-emphasized text-primary">Watched Mac Folders</h2>
+              <p className="type-caption-1 text-secondary">
+                Automatically indexes lossless & local audio folders without copying files into browser storage.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-subhead-emphasized text-primary hover:bg-white/[0.12]"
+                onClick={() => void desktop?.localFolders?.pickAndAdd().then(setWatchedState)}
+              >
+                <FolderPlus size={14} />
+                <span>Watch Folder</span>
+              </button>
+              {watchedState.folders.length > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.05] px-3 py-1.5 type-subhead-emphasized text-secondary hover:bg-white/[0.1] hover:text-primary"
+                  onClick={() => void desktop?.localFolders?.rescan().then(setWatchedState)}
+                >
+                  <RefreshCw size={14} className={watchedState.scanning ? 'animate-spin' : ''} />
+                  <span>{watchedState.scanning ? 'Scanning…' : 'Rescan'}</span>
+                </button>
+              )}
+              {filteredWatched.length > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-pill bg-pill-bg px-3 py-1.5 type-subhead-emphasized text-pill hover:opacity-90"
+                  onClick={() => playAllWatched(0)}
+                >
+                  <Play size={13} fill="currentColor" />
+                  <span>Play All ({filteredWatched.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+          {watchedState.folders.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {watchedState.folders.map((folder) => (
+                <span
+                  key={folder}
+                  className="inline-flex items-center gap-2 rounded-pill border border-white/12 bg-white/[0.05] px-3 py-1 type-caption-1 text-primary"
+                >
+                  <span className="max-w-[260px] truncate">{folder}</span>
+                  <button
+                    type="button"
+                    className="text-secondary hover:text-primary"
+                    title="Stop watching folder"
+                    onClick={() => void desktop?.localFolders?.remove(folder).then(setWatchedState)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {filteredWatched.length > 0 && (
+            <ul className="mt-3 max-h-72 divide-y divide-white/[0.06] overflow-y-auto rounded-[12px] border border-white/10 bg-black/20">
+              {filteredWatched.map((track, idx) => (
+                <li
+                  key={track.videoId}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2 transition-colors hover:bg-white/[0.05]"
+                >
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => playTrack(localPathRecordToTrack(track), { title: 'Watched Folders', type: 'other' })}
+                  >
+                    <span className="w-6 text-right type-caption-1 text-secondary">{idx + 1}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate type-body-reduced text-primary">{track.title}</div>
+                      <div className="truncate type-caption-1 text-secondary">
+                        {track.artist} · {formatBytes(track.sizeBytes)}
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-pill p-1.5 text-secondary hover:bg-white/10 hover:text-primary"
+                    title="Add to queue"
+                    onClick={() => {
+                      addToQueue([localPathRecordToTrack(track)], { title: 'Watched Folders', type: 'other' });
+                      toast(`Queued ${track.title}`);
+                    }}
+                  >
+                    <ListPlus size={15} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* Dropzone */}
       <div

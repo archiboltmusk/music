@@ -79,6 +79,10 @@ export interface TrackAnalysis {
   musicVideo?: boolean;
   /** BitChord: vocal curves over the opening and the end; empty when the model couldn't run. */
   vocals?: VocalWindow[];
+  /** BitChord: 0-1 normalized spectral brightness (zero-crossing rate proxy). */
+  brightness?: number;
+  /** BitChord: 0-1 normalized percussiveness / transient crest factor. */
+  percussiveness?: number;
   analysisVersion: number;
   manualOverrides?: {
     bpm?: number;

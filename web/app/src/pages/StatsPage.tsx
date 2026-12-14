@@ -1,4 +1,4 @@
-import { BarChart3, Clock, Disc3, Download, HeartHandshake, Music2, Sparkles, Trash2, Users } from 'lucide-react';
+import { BarChart3, Clock, Disc3, Download, HeartHandshake, Music2, Radio, Sparkles, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Artwork } from '@/components/music/Artwork';
@@ -9,6 +9,7 @@ import {
   useListeningStats,
   type StatsWindow,
 } from '@/playback/listeningStats';
+import { fetchListenBrainzUserStats, useScrobbling, type ListenBrainzCloudStats } from '@/playback/scrobbling';
 import { toast } from '@/state/toast';
 
 const BUDGET_STORAGE_KEY = 'bitchord:singer-budget';
@@ -103,6 +104,24 @@ export default function StatsPage() {
   const summary = useMemo(() => computeStatsSummary(events, window), [events, window]);
   const maxHourMinutes = Math.max(1, ...summary.hourlyMinutes);
   const [budget, setBudget] = useState(loadBudgetConfig);
+  const lbEnabled = useScrobbling((s) => s.listenbrainzEnabled);
+  const lbUsername = useScrobbling((s) => s.listenbrainzUsername);
+  const lbToken = useScrobbling((s) => s.listenbrainzToken);
+  const [lbStats, setLbStats] = useState<ListenBrainzCloudStats | null>(null);
+
+  useEffect(() => {
+    if (!lbEnabled || (!lbUsername && !lbToken)) {
+      setLbStats(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchListenBrainzUserStats().then((res) => {
+      if (!cancelled && res) setLbStats(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lbEnabled, lbUsername, lbToken]);
 
   const updateBudget = (next: { amount: number; currency: 'INR' | 'USD' }) => {
     setBudget(next);
@@ -251,6 +270,62 @@ export default function StatsPage() {
             </ol>
           </section>
         </div>
+      )}
+
+      {/* ListenBrainz Cloud Stats */}
+      {lbStats && (
+        <section className="mt-6 rounded-[18px] border border-white/10 bg-white/[0.04] p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Radio size={18} className="text-key" />
+              <h2 className="type-title-3-emphasized text-primary">ListenBrainz Cloud Stats</h2>
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 type-caption-2 text-secondary">
+                @{lbStats.username}
+              </span>
+            </div>
+            {lbStats.totalListens !== null && (
+              <span className="type-caption-1 text-secondary">
+                {lbStats.totalListens.toLocaleString()} total scrobbles
+              </span>
+            )}
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {lbStats.topArtists.length > 0 && (
+              <div>
+                <h3 className="mb-2 type-caption-1 font-semibold text-secondary uppercase tracking-wide">
+                  Top Artists This Month
+                </h3>
+                <ol className="flex flex-col gap-1.5">
+                  {lbStats.topArtists.slice(0, 5).map((a, i) => (
+                    <li key={a.name} className="flex items-center justify-between rounded-[8px] bg-white/[0.03] px-3 py-1.5">
+                      <span className="truncate type-body-reduced text-primary">
+                        {i + 1}. {a.name}
+                      </span>
+                      <span className="shrink-0 type-caption-1 text-secondary">{a.count} plays</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {lbStats.topRecordings.length > 0 && (
+              <div>
+                <h3 className="mb-2 type-caption-1 font-semibold text-secondary uppercase tracking-wide">
+                  Top Tracks This Month
+                </h3>
+                <ol className="flex flex-col gap-1.5">
+                  {lbStats.topRecordings.slice(0, 5).map((r, i) => (
+                    <li key={`${r.artist}:${r.title}`} className="flex items-center justify-between rounded-[8px] bg-white/[0.03] px-3 py-1.5">
+                      <span className="truncate type-body-reduced text-primary">
+                        {i + 1}. {r.title} <span className="text-secondary">— {r.artist}</span>
+                      </span>
+                      <span className="shrink-0 type-caption-1 text-secondary">{r.count} plays</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* Singer-First User-Centric Listening Budget */}

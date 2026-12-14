@@ -1,0 +1,17 @@
+{
+  "name": "Music",
+  "short_name": "Music",
+  "description": "Lossless music player with AutoMix, synced lyrics, and adaptive mood radio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0c0f",
+  "theme_color": "#1f1f1f",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -16,10 +16,14 @@ function downloadsDir(): string {
   return join(ensureAppFolders(), 'downloads');
 }
 
+function watchSyncDir(): string {
+  return join(ensureAppFolders(), 'watch-sync');
+}
+
 /** "AC/DC: Back in Black?" → "AC-DC- Back in Black", trimmed of what Windows refuses. */
 function cleanName(name: string): string {
   const cleaned = name
-    .replace(/[\u0000-\u001f<>:"/\|?*]+/g, '-')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-')
     .replace(/[. ]+$/g, '')
     .trim()
     .slice(0, 150);
@@ -32,6 +36,19 @@ export async function saveDownload(name: unknown, extension: unknown, bytes: unk
   const ext = `.${extension.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
   if (!AUDIO_EXTENSIONS.has(ext) || bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) return null;
   const dir = downloadsDir();
+  const base = cleanName(name);
+  let path = join(dir, base + ext);
+  for (let n = 2; existsSync(path); n++) path = join(dir, `${base} (${n})${ext}`);
+  await writeFile(path, bytes);
+  return path;
+}
+
+/** Saves an offline track into Music/BitChord/watch-sync for Apple Watch Series 10 transfer. */
+export async function saveWatchSyncTrack(name: unknown, extension: unknown, bytes: unknown): Promise<string | null> {
+  if (typeof name !== 'string' || typeof extension !== 'string' || !(bytes instanceof Uint8Array)) return null;
+  const ext = `.${extension.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+  if (!AUDIO_EXTENSIONS.has(ext) || bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) return null;
+  const dir = watchSyncDir();
   const base = cleanName(name);
   let path = join(dir, base + ext);
   for (let n = 2; existsSync(path); n++) path = join(dir, `${base} (${n})${ext}`);
@@ -52,4 +69,9 @@ export function revealDownload(path: unknown): boolean {
   }
   void shell.openPath(dir);
   return false;
+}
+
+export function revealWatchSync(): boolean {
+  void shell.openPath(watchSyncDir());
+  return true;
 }

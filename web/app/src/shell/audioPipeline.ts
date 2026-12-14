@@ -144,6 +144,9 @@ function bitExactVerdict(input: AudioPipelineInput): string {
   ) {
     return `No — Web Audio SRC (${formatSampleRate(runtime.outputSampleRateHz)} → ${formatSampleRate(runtime.hardwareSampleRateHz)})`;
   }
+  if (runtime.nativePlaybackActive && (runtime.bitPerfectMode || volumePct === 100) && (runtime.hardwareSampleRateHz === stream.sampleRateHz || runtime.outputSampleRateHz === stream.sampleRateHz)) {
+    return 'Yes — CoreAudio Native Direct';
+  }
   if (runtime.exclusiveModeActive && runtime.bitPerfectMode && runtime.dspBypassed) {
     return 'Yes — CoreAudio Exclusive Direct';
   }
@@ -184,11 +187,13 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
 
   const decoderValue = !stream
     ? '—'
-    : stream.mode === 'SABR'
-      ? 'Shaka SABR / Chromium'
-      : stream.mode === 'direct'
-        ? 'Shaka DASH / Chromium'
-        : 'Chromium Media Engine';
+    : runtime.nativePlaybackActive
+      ? 'FFmpeg + CoreAudio'
+      : stream.mode === 'SABR'
+        ? 'Shaka SABR / Chromium'
+        : stream.mode === 'direct'
+          ? 'Shaka DASH / Chromium'
+          : 'Chromium Media Engine';
   const decoderOutValue = !stream ? '—' : runtime.webAudioActive ? 'Float32 PCM' : 'System PCM';
 
   const effectiveOutRateHz = runtime.hardwareSampleRateHz ?? runtime.outputSampleRateHz;
@@ -252,9 +257,11 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
         : '—';
   const outputApi = runtime.exclusiveModeActive
     ? 'CoreAudio Exclusive'
-    : runtime.webAudioActive
-      ? 'Web Audio API'
-      : 'HTMLAudioElement';
+    : runtime.nativePlaybackActive
+      ? 'CoreAudio (AVAudioEngine)'
+      : runtime.webAudioActive
+        ? 'Web Audio API'
+        : 'HTMLAudioElement';
 
   const dspParts: string[] = [];
   if (input.dsp?.eqEnabled) dspParts.push(`EQ (${input.dsp.eqPreset})`);

@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('bitchordDesktop', {
     save: (name: string, extension: string, bytes: Uint8Array) =>
       ipcRenderer.invoke('bitchord-downloads:save', name, extension, bytes),
     reveal: (path: string | null) => ipcRenderer.invoke('bitchord-downloads:reveal', path),
+    saveToWatchSync: (name: string, extension: string, bytes: Uint8Array) =>
+      ipcRenderer.invoke('bitchord-downloads:save-watch-sync', name, extension, bytes),
+    revealWatchSync: () => ipcRenderer.invoke('bitchord-downloads:reveal-watch-sync'),
   },
   config: {
     get: () => ipcRenderer.invoke('bitchord-config:get'),
@@ -54,12 +57,69 @@ contextBridge.exposeInMainWorld('bitchordDesktop', {
       shuffle: boolean;
       repeat: 'off' | 'all' | 'one';
     }) => ipcRenderer.send('bitchord-playback:thumbar', state),
+    updateNowPlaying: (meta: {
+      title?: string | null;
+      artist?: string | null;
+      album?: string | null;
+      artworkUrl?: string | null;
+      durationSec?: number;
+      positionSec?: number;
+      playing: boolean;
+      playbackRate?: number;
+      format?: string | null;
+      outputDevice?: string | null;
+      sampleRateHz?: number | null;
+      mood?: string | null;
+      automix?: boolean;
+    }) => ipcRenderer.send('bitchord-playback:now-playing', meta),
     onThumbarAction: (callback: (action: 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat') => void) => {
       const handler = (_event: unknown, action: 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat') =>
         callback(action);
       ipcRenderer.on('bitchord-playback:thumbar-action', handler);
       return () => ipcRenderer.removeListener('bitchord-playback:thumbar-action', handler);
     },
+    onRemoteSeek: (callback: (positionSec: number) => void) => {
+      const handler = (_event: unknown, positionSec: number) => callback(positionSec);
+      ipcRenderer.on('bitchord-playback:remote-seek', handler);
+      return () => ipcRenderer.removeListener('bitchord-playback:remote-seek', handler);
+    },
+  },
+  power: {
+    state: () => ipcRenderer.invoke('bitchord-power:state'),
+    onChange: (callback: (state: { onBattery: boolean; hidden: boolean }) => void) => {
+      const handler = (_event: unknown, value: { onBattery: boolean; hidden: boolean }) => callback(value);
+      ipcRenderer.on('bitchord-desktop:power-state', handler);
+      return () => ipcRenderer.removeListener('bitchord-desktop:power-state', handler);
+    },
+  },
+  deepLinks: {
+    onAction: (callback: (action: { type: string; value?: string }) => void) => {
+      const handler = (_event: unknown, action: { type: string; value?: string }) => callback(action);
+      ipcRenderer.on('bitchord-desktop:deep-link', handler);
+      return () => ipcRenderer.removeListener('bitchord-desktop:deep-link', handler);
+    },
+  },
+  localFolders: {
+    list: () => ipcRenderer.invoke('bitchord-local-folders:list'),
+    pickAndAdd: () => ipcRenderer.invoke('bitchord-local-folders:pick-add'),
+    remove: (folderPath: string) => ipcRenderer.invoke('bitchord-local-folders:remove', folderPath),
+    rescan: () => ipcRenderer.invoke('bitchord-local-folders:rescan'),
+    onChanged: (callback: (state: unknown) => void) => {
+      const handler = (_event: unknown, state: unknown) => callback(state);
+      ipcRenderer.on('bitchord-local-folders:changed', handler);
+      return () => ipcRenderer.removeListener('bitchord-local-folders:changed', handler);
+    },
+  },
+  lyrics: {
+    fetchWeb: (title: string, artist: string) => ipcRenderer.invoke('bitchord-lyrics:fetch-web', title, artist),
+    toggleOverlay: () => ipcRenderer.invoke('bitchord-lyrics:toggle-overlay'),
+    updateOverlay: (payload: {
+      title?: string | null;
+      artist?: string | null;
+      currentLine?: string | null;
+      nextLine?: string | null;
+      playing?: boolean;
+    }) => ipcRenderer.send('bitchord-lyrics:overlay-state', payload),
   },
   windowControls: {
     minimize: () => ipcRenderer.send('window:minimize'),
