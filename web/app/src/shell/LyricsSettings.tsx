@@ -118,6 +118,7 @@ export function LyricsSettings({ onClose }: { onClose: () => void }) {
         ref={cardRef}
         className="flex max-h-[min(720px,calc(100vh-48px))] w-[min(540px,calc(100vw-32px))] flex-col rounded-[20px] border-[0.5px] border-vibrant-divider bg-page shadow-[0_24px_64px_var(--dialogShadowColor)]"
         role="dialog"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         aria-modal="true"
         aria-label="Lyric settings"
       >
