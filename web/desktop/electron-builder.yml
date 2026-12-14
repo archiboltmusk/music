@@ -16,8 +16,6 @@ files:
   - build/tray*.png
   - package.json
 asar: true
-asarUnpack:
-  - out/MusicAudioHelper
 npmRebuild: false
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 
@@ -32,6 +30,8 @@ nsis:
   createDesktopShortcut: true
 
 mac:
+  asarUnpack:
+    - out/MusicAudioHelper
   category: public.app-category.music
   target:
     - target: dmg

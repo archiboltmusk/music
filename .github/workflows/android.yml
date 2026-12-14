@@ -39,7 +39,7 @@ jobs:
       run: chmod +x gradlew
 
     - name: Build Signed Prod Release APK
-      run: ./gradlew assembleProdRelease
+      run: ./gradlew assembleProdRelease --max-workers=2
 
     - name: Upload APK Artifact
       uses: actions/upload-artifact@v4
