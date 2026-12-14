@@ -17,10 +17,9 @@ export function LogoMark({ size = 20, className }: { size?: number; className?: 
         </linearGradient>
       </defs>
       <rect width="24" height="24" rx="6" fill="url(#music-logo-grad)" />
-      <path
-        d="M15.75 6.25V14.4a2.4 2.4 0 1 1-1.5-2.22V8.8l-4.5 1.15v5.65a2.4 2.4 0 1 1-1.5-2.22V8.15c0-.52.35-.98.86-1.11l5.64-1.45a.8.8 0 0 1 1 .66Z"
-        fill="#FFFFFF"
-      />
+      <rect x="6.5" y="9" width="2.5" height="6" rx="1.25" fill="#FFFFFF" />
+      <rect x="10.75" y="5.5" width="2.5" height="13" rx="1.25" fill="#FFFFFF" />
+      <rect x="15" y="7.5" width="2.5" height="9" rx="1.25" fill="#FFFFFF" />
     </svg>
   );
 }
