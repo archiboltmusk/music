@@ -22,7 +22,7 @@ artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 win:
   target:
     - target: nsis
-      arch: [x64]
+      arch: [x64, arm64]
 nsis:
   oneClick: false
   perMachine: false
@@ -54,6 +54,6 @@ linux:
   synopsis: Music player for YouTube Music
   target:
     - target: AppImage
-      arch: [x64]
+      arch: [x64, arm64]
     - target: deb
-      arch: [x64]
+      arch: [x64, arm64]
