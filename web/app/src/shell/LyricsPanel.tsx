@@ -170,7 +170,7 @@ const LIGHT_THEME = `
  */
 const FULL_SIZE =
   ':host([data-full]) .lyrics-container { --lyplus-font-size-base: var(--bitchord-lyric-size, 34px);' +
-  ' --am-lyrics-line-height: 1.2; --am-lyrics-line-spacing: calc(var(--bitchord-lyric-size, 34px) * 0.7);' +
+  ' --am-lyrics-line-height: 1.45; --am-lyrics-line-spacing: calc(var(--bitchord-lyric-size, 34px) * 0.7);' +
   ' --lyrics-scroll-padding-top: 24%; --am-lyrics-inline-padding: 0px; }';
 
 /**
