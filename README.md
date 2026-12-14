@@ -79,9 +79,9 @@
 
 <div align="center">
 
-<h1><a id="contributing"></a>Contributing</h1>
+<h1><a id="contributing"></a>Contributing & Addons</h1>
 
-Based on [BitChord](https://github.com/kushagrasinghx/BitChord) (GPLv3). Contributions are welcome—please review [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before submitting a Pull Request.
+Based on [BitChord](https://github.com/kushagrasinghx/BitChord) (GPLv3). Contributions and community addons are welcome—see [docs/ADDONS.md](docs/ADDONS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 </div>
 
