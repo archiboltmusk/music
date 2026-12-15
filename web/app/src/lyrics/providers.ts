@@ -423,11 +423,22 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
     synced = filtered.find((h) => h.syncedLyrics?.trim())?.syncedLyrics;
     plain ??= filtered.find((h) => h.plainLyrics?.trim())?.plainLyrics;
   }
-  const stripBlogHeaders = (raw: string | undefined) =>
-    raw
-      ?.split('\n')
-      .filter((l) => !/^(?:.*lyrics\s+(?:in\s+\w+|english\s+translation)|গানের মূল ভাব)\s*$/i.test(l.trim()))
-      .join('\n');
+  const stripBlogHeaders = (raw: string | undefined) => {
+    if (!raw) return raw;
+    const cleaned = raw
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => !/^(?:.*\blyrics(?:\s+(?:in\s+\w+|english\s+translation))?|গানের মূল ভাব)\s*$/i.test(l.trim()));
+    // If a blog-scraped lyric contains both an Indic script block and a duplicate
+    // Romanized block, keep only the native script lines (Romanize toggle handles Latin).
+    const indicLines = cleaned.filter((l) => /[\u0900-\u0d7f]/.test(l));
+    const latinLines = cleaned.filter((l) => /[a-zA-Z]{3,}/.test(l) && !/[\u0900-\u0d7f]/.test(l));
+    const finalLines =
+      indicLines.length >= 4 && latinLines.length >= 4
+        ? cleaned.filter((l) => !l.trim() || /[\u0900-\u0d7f]/.test(l))
+        : cleaned;
+    return finalLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
   synced = stripBlogHeaders(synced);
   plain = stripBlogHeaders(plain);
   if (synced) return fromLines(parseLrc(synced));
