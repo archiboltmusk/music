@@ -375,9 +375,20 @@ export default function StatsPage() {
                   <div className="truncate type-body-reduced text-primary">{artist.name}</div>
                   <div className="type-caption-1 text-secondary">{artist.sharePct}% of your listening</div>
                 </div>
-                <span className="shrink-0 type-callout-emphasized tabular-nums text-key">
-                  {budget.currency === 'INR' ? `₹${artist.payout.toFixed(0)}` : `$${artist.payout.toFixed(2)}`}
-                </span>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <a
+                    href={`https://bandcamp.com/search?q=${encodeURIComponent(artist.name)}&item_type=b`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-pill border border-white/10 bg-white/[0.04] px-2 py-0.5 type-caption-2 text-secondary transition-colors hover:border-key/40 hover:text-primary"
+                    title={`Support ${artist.name} directly on Bandcamp`}
+                  >
+                    Support
+                  </a>
+                  <span className="type-callout-emphasized tabular-nums text-key">
+                    {budget.currency === 'INR' ? `₹${artist.payout.toFixed(0)}` : `$${artist.payout.toFixed(2)}`}
+                  </span>
+                </div>
               </div>
             ))}
           </div>

@@ -1,5 +1,6 @@
 import type { Track } from '@/data/music/types';
 import { artistLine, artistSet, isSameRecording, type Candidate } from '@/playback/queue/builder';
+import { aiSlopPenalty } from './aiSlopShield';
 
 export type MoodMode = 'auto' | 'chill' | 'focus' | 'late-night' | 'sad' | 'upbeat' | 'workout';
 
@@ -954,7 +955,8 @@ export function buildMoodRankedAutoplayDetailed({
         pacingBoost +
         (item.poolSource === 'radio' ? 0.06 : 0) -
         item.sessionSkipPenalty -
-        item.cooldownPenalty;
+        item.cooldownPenalty -
+        aiSlopPenalty(item.track);
 
       const lastArtists = recentArtistHistory.at(-1) ?? [];
       const backToBack = item.artists.some((a) => lastArtists.includes(a));

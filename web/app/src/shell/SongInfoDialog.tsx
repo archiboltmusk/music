@@ -1,8 +1,9 @@
 import { Copy } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { formatDuration } from '@/components/music/links';
+import { fetchTrackCredits, type TrackCredits } from '@/data/music/credits';
 import type { Track } from '@/data/music/types';
 import { getAudioPipelineRuntime, usePlayer } from '@/state/player';
 import { copyText } from '@/state/toast';
@@ -40,6 +41,20 @@ const close = () => useSongInfo.setState({ track: null });
 export function SongInfoDialog() {
   const track = useSongInfo((s) => s.track);
   const nowPlaying = usePlayer((s) => s.nowPlaying);
+  const [credits, setCredits] = useState<TrackCredits | null>(null);
+
+  useEffect(() => {
+    setCredits(null);
+    if (!track) return;
+    let cancelled = false;
+    const artist = track.artists.map((a) => a.name).join(', ');
+    void fetchTrackCredits(track.title, artist).then((res) => {
+      if (!cancelled) setCredits(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [track]);
 
   useEffect(() => {
     if (!track) return;
@@ -79,6 +94,11 @@ export function SongInfoDialog() {
         : null,
     ],
     ['Loudness', playing?.loudnessDb != null ? `${playing.loudnessDb.toFixed(1)} dB` : null],
+    ['ISRC', credits?.isrc ?? null, true],
+    ['Label', credits?.label ?? null],
+    ['Producers', credits?.producers.length ? credits.producers.join(', ') : null],
+    ['Writers', credits?.writers.length ? credits.writers.join(', ') : null],
+    ['Engineers', credits?.engineers.length ? credits.engineers.join(', ') : null],
   ];
 
   return createPortal(

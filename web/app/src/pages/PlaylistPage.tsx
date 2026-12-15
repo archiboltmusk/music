@@ -1,8 +1,9 @@
-import { Download, Search, X } from 'lucide-react';
+import { Download, FileDown, Search, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 import { DetailHeader } from '@/components/music/DetailHeader';
 import { OfflineSyncButton } from '@/components/music/OfflineSyncButton';
+import { downloadPlaylistM3u8 } from '@/data/music/playlistExport';
 import { downloadTracksBatch } from '@/playback/download';
 import { playList, shuffleList } from '@/components/music/play';
 import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
@@ -62,15 +63,26 @@ export default function PlaylistPage() {
               tracks={tracks}
             />
             {tracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void downloadTracksBatch(tracks, header.title)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3.5 type-subhead-emphasized text-primary transition-colors hover:bg-white/[0.12]"
-                title="Download playlist in lossless FLAC (when available from addons)"
-              >
-                <Download size={15} />
-                <span>Download FLAC</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void downloadTracksBatch(tracks, header.title)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3.5 type-subhead-emphasized text-primary transition-colors hover:bg-white/[0.12]"
+                  title="Download playlist in lossless FLAC (when available from addons)"
+                >
+                  <Download size={15} />
+                  <span>Download FLAC</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadPlaylistM3u8(header.title, tracks)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3.5 type-subhead-emphasized text-primary transition-colors hover:bg-white/[0.12]"
+                  title="Export portable .m3u8 playlist (no platform lock-in)"
+                >
+                  <FileDown size={15} />
+                  <span>Export .m3u8</span>
+                </button>
+              </>
             )}
           </div>
         }
