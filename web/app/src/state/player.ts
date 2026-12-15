@@ -82,6 +82,7 @@ export interface AudioPipelineRuntime {
   playbackRate: number | null;
   deckGain: number;
   spectralStatus: SpectralStatus;
+  dynamicRangeDb?: number | null;
   hardwareSampleRateHz: number | null;
   hardwareDeviceName: string | null;
   hardwareTransportType?: AudioTransportType | null;
@@ -790,6 +791,7 @@ export function getAudioPipelineRuntime(): AudioPipelineRuntime {
     playbackRate: audio && Number.isFinite(audio.playbackRate) ? audio.playbackRate : null,
     deckGain: deck?.gain ?? 1,
     spectralStatus: qualityMonitor.status(),
+    dynamicRangeDb: qualityMonitor.dynamicRangeDb(),
     hardwareSampleRateHz: lastHardwareStatus?.supported ? lastHardwareStatus.nominalSampleRateHz : null,
     hardwareDeviceName: lastHardwareStatus?.supported && lastHardwareStatus.deviceName ? lastHardwareStatus.deviceName : null,
     hardwareTransportType: lastHardwareStatus?.supported ? (lastHardwareStatus.transportType ?? 'unknown') : null,

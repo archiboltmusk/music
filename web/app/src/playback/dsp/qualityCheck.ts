@@ -51,6 +51,24 @@ export function computeRmsDbfs(samples: Float32Array): number {
   return Math.max(-120, 20 * Math.log10(rms));
 }
 
+export function computePeakDbfs(samples: Float32Array): number {
+  if (samples.length === 0) return -120;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const abs = Math.abs(samples[i]!);
+    if (abs > peak) peak = abs;
+  }
+  if (peak <= 1e-6) return -120;
+  return Math.max(-120, 20 * Math.log10(peak));
+}
+
+export function computeCrestDb(samples: Float32Array): number | null {
+  const rms = computeRmsDbfs(samples);
+  if (rms < -60) return null;
+  const peak = computePeakDbfs(samples);
+  return Math.max(0, Math.round((peak - rms) * 10) / 10);
+}
+
 export function isDeadAirSamples(samples: Float32Array, thresholdDbfs = -85): boolean {
   return computeRmsDbfs(samples) < thresholdDbfs;
 }
@@ -61,6 +79,7 @@ export class StreamQualityMonitor {
   private upsampledHits = 0;
   private fullHits = 0;
   private deadAirCount = 0;
+  private crestEmaDb: number | null = null;
   private freqBuf: Uint8Array<ArrayBuffer> | null = null;
   private timeBuf: Float32Array<ArrayBuffer> | null = null;
 
@@ -70,20 +89,25 @@ export class StreamQualityMonitor {
     this.upsampledHits = 0;
     this.fullHits = 0;
     this.deadAirCount = 0;
+    this.crestEmaDb = null;
   }
 
   status(): SpectralStatus {
     return this.spectralStatus;
   }
 
+  dynamicRangeDb(): number | null {
+    return this.crestEmaDb === null ? null : Math.round(this.crestEmaDb);
+  }
+
   sample(
     analyser: AnalyserNode,
     sampleRateHz: number,
     isPlaying: boolean,
-  ): { spectralStatus: SpectralStatus; deadAirDetected: boolean } {
+  ): { spectralStatus: SpectralStatus; deadAirDetected: boolean; dynamicRangeDb: number | null } {
     if (!isPlaying) {
       this.deadAirCount = 0;
-      return { spectralStatus: this.spectralStatus, deadAirDetected: false };
+      return { spectralStatus: this.spectralStatus, deadAirDetected: false, dynamicRangeDb: this.dynamicRangeDb() };
     }
 
     const freqLen = analyser.frequencyBinCount;
@@ -102,6 +126,10 @@ export class StreamQualityMonitor {
       if (this.deadAirCount >= 4) deadAirDetected = true;
     } else {
       this.deadAirCount = 0;
+      const crest = computeCrestDb(this.timeBuf);
+      if (crest !== null) {
+        this.crestEmaDb = this.crestEmaDb === null ? crest : this.crestEmaDb * 0.8 + crest * 0.2;
+      }
     }
 
     if (this.claimedLossless && this.spectralStatus === 'unknown' && !deadAirDetected) {
@@ -120,7 +148,7 @@ export class StreamQualityMonitor {
       }
     }
 
-    return { spectralStatus: this.spectralStatus, deadAirDetected };
+    return { spectralStatus: this.spectralStatus, deadAirDetected, dynamicRangeDb: this.dynamicRangeDb() };
   }
 }
 

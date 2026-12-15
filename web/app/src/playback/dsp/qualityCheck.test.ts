@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeSpectrumRolloff, computeRmsDbfs, isDeadAirSamples, StreamQualityMonitor } from './qualityCheck';
+import { analyzeSpectrumRolloff, computeCrestDb, computeRmsDbfs, isDeadAirSamples, StreamQualityMonitor } from './qualityCheck';
 
 describe('analyzeSpectrumRolloff', () => {
   it('flags brick-wall 16 kHz roll-off when mid-highs are active', () => {
@@ -56,5 +56,16 @@ describe('StreamQualityMonitor', () => {
       expect(monitor.sample(fakeAnalyser, 48_000, true).deadAirDetected).toBe(false);
     }
     expect(monitor.sample(fakeAnalyser, 48_000, true).deadAirDetected).toBe(true);
+  });
+
+  it('computes dynamic range crest factor for dynamic vs brickwalled audio', () => {
+    const dynamic = new Float32Array(256).fill(0.05);
+    dynamic[0] = 0.8;
+    const dr = computeCrestDb(dynamic);
+    expect(dr).not.toBeNull();
+    expect(dr!).toBeGreaterThan(10);
+
+    const flat = new Float32Array(256).fill(0.5);
+    expect(computeCrestDb(flat)).toBe(0);
   });
 });

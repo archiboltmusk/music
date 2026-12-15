@@ -398,7 +398,18 @@ export class YouTubeEngine {
           }
           // An age gate is a verdict on the visitor, not the track: ask again
           // as the signed-in user, through the extension (prompt §5.3).
-          if (!(error instanceof UnplayableError && error.ageGated) || signed || !ytAuthSnapshot().signedIn) throw error;
+          if (!(error instanceof UnplayableError && error.ageGated) || signed || !ytAuthSnapshot().signedIn) {
+            if (lookup && meta && !addonFailed) {
+              const rescue = lookup.value ?? (await lookup.promise);
+              this.checkCurrent(generation);
+              if (rescue) {
+                trackLog.i('YouTube unplayable; rescuing via addon/JioSaavn stream', videoId);
+                const fromAddon = await this.playAddon(player, videoId, rescue, meta, startSec, autoplay, generation, started);
+                if (fromAddon) return fromAddon;
+              }
+            }
+            throw error;
+          }
           trackLog.i('age-restricted; asking again signed in', videoId);
           yt = await timed('signed-in InnerTube session', videoId, getSignedInnertube);
           signed = true;

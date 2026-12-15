@@ -72,6 +72,12 @@ export function SongInfoDialog() {
     ['Stream', playing ? describeStream(playing) : null],
     ['Format', playing?.format ?? null],
     ['Spectral', playing ? formatSpectralLabel(getAudioPipelineRuntime().spectralStatus) : null],
+    [
+      'Dynamic range',
+      playing && getAudioPipelineRuntime().dynamicRangeDb != null
+        ? `DR${getAudioPipelineRuntime().dynamicRangeDb}`
+        : null,
+    ],
     ['Loudness', playing?.loudnessDb != null ? `${playing.loudnessDb.toFixed(1)} dB` : null],
   ];
 

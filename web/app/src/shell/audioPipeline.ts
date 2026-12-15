@@ -340,6 +340,20 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
                 },
               ]
             : []),
+          ...(runtime.dynamicRangeDb != null
+            ? [
+                {
+                  label: 'Dynamic range',
+                  value: `DR${runtime.dynamicRangeDb} (${
+                    runtime.dynamicRangeDb >= 11 ? 'Dynamic master' : runtime.dynamicRangeDb >= 7 ? 'Balanced' : 'Loudness compressed'
+                  })`,
+                  accent: (runtime.dynamicRangeDb >= 11 ? 'good' : runtime.dynamicRangeDb < 7 ? 'muted' : undefined) as
+                    | 'good'
+                    | 'muted'
+                    | undefined,
+                },
+              ]
+            : []),
         ],
       },
       ...(addonRows.length > 0
