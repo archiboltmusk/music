@@ -270,12 +270,12 @@ async function decodeForAnalysis(arrayBuffer: ArrayBuffer): Promise<{
   if (USE_VOCAL_MODEL) {
     const left = buffer.getChannelData(0);
     const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
-    // the opening the incoming loop is looked for in (45 s) and the end the
-    // outgoing one is (60 s): two windows and three, where the song is long enough
-    const vocalStarts = [0, VOCAL_WINDOW_SEC].filter((s) => s + VOCAL_WINDOW_SEC <= durationSec);
-    for (let k = 1; k <= 3; k++) {
-      const start = durationSec - k * VOCAL_WINDOW_SEC;
-      if (start >= 2 * VOCAL_WINDOW_SEC) vocalStarts.push(start);
+    // Cover the entire song (up to 16 windows / ~6 min) chronologically so intro,
+    // middle instrumental breaks, and outro are all masked for both AutoMix and lyrics sync.
+    const maxWindows = 16;
+    const vocalStarts: number[] = [];
+    for (let s = 0; s + 0.25 < durationSec && vocalStarts.length < maxWindows; s += VOCAL_WINDOW_SEC) {
+      vocalStarts.push(s);
     }
     for (const start of vocalStarts) {
       const a = Math.round(start * ANALYSIS_SR);

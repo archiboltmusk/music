@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { line } from './model';
-import { lookupLyrics } from './repository';
+import { lookupLyrics, realignWithVocalBounds } from './repository';
 import { useLyricsSettings } from './settings';
 
 vi.mock('./http', () => ({ lyricsGet: async () => null }));
@@ -33,5 +33,39 @@ describe('lookupLyrics', () => {
     const track = { videoId: 'instrumenta', title: 'Instrumental', artist: 'Artist', durationMs: 180_000, album: null };
 
     expect((await lookupLyrics(track))?.source).toBe('lrclib');
+  });
+
+  it('realigns plain lyrics cleanly onto late-arriving vocal regions with intro and break gaps', () => {
+    const raw = [
+      line(0, 'দেখো এখনো তোমার কথা'),
+      line(0, 'রাখা চাঁদ ভাঙ্গা জোছনায়'),
+      line(0, ''),
+      line(0, 'তুমি বারণ করলে আমার'),
+      line(0, 'তোমাকে ছাড়ার শক্তি হোক'),
+    ];
+    const initial = {
+      source: 'lrclib' as const,
+      label: 'LRCLIB',
+      lines: raw,
+      ttml: '<tt/>',
+      wordSynced: false,
+      synced: false,
+      syncMode: 'plain' as const,
+      rawLines: raw,
+    };
+    const updated = realignWithVocalBounds(initial, 180_000, {
+      firstVocalMs: 18_000,
+      lastVocalMs: 160_000,
+      voicedRegions: [
+        { startMs: 18_000, endMs: 55_000 },
+        { startMs: 95_000, endMs: 160_000 },
+      ],
+      vocalOnsetsMs: [18_000, 26_000, 95_000, 112_000],
+    });
+    expect(updated.synced).toBe(true);
+    expect(updated.syncMode).toBe('aligned-plain');
+    expect(updated.lines[0]!.timeMs).toBe(18_000);
+    const secondStanza = updated.lines.find((l) => l.text === 'তুমি বারণ করলে আমার');
+    expect(secondStanza?.timeMs).toBeGreaterThanOrEqual(95_000);
   });
 });

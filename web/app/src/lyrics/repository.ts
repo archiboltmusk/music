@@ -5,7 +5,7 @@ import { detectLyricsBucket, rankEnabledSources, recordProviderOutcome, type Pro
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
 import { artistForLyricsSearch, forLyricsSearch, sourceById, type LyricsSourceId } from './sources';
-import { alignPlainLyrics, synthesizeWordsForLines } from './syncSynthesis';
+import { alignPlainLyrics, synthesizeWordsForLines, type VocalBounds } from './syncSynthesis';
 import { writeTtml } from './ttml';
 import { getCachedVocalBounds } from './vocalAligner';
 
@@ -43,6 +43,8 @@ export interface LyricsResult {
   wordSynced: boolean;
   synced: boolean;
   syncMode?: LyricsSyncMode;
+  /** Original un-aligned lines kept so late-arriving AI vocal bounds can re-align cleanly. */
+  rawLines?: LyricLine[];
 }
 
 /** One provider's part in a lookup, for the provider picker. */
@@ -67,8 +69,27 @@ export function forgetLyrics() {
   cache.clear();
 }
 
+const BLOG_JUNK_LINE = /^(?:.*\blyrics(?:\s+(?:in\s+\w+|english\s+translation))?|গানের মূল ভাব)\s*$/i;
+const INDIC_SCRIPT_RE = /[\u0900-\u0d7f]/;
+const LATIN_WORD_RE = /[a-zA-Z]{3,}/;
+
+/**
+ * Strips blog-scraped title/translation headers and deduplicates merged
+ * Indic + Romanized blocks across every lyrics provider.
+ */
+function cleanProviderLines(lines: LyricLine[]): LyricLine[] {
+  const withoutJunk = lines.filter((l) => !BLOG_JUNK_LINE.test(l.text.trim()));
+  const indicCount = withoutJunk.filter((l) => INDIC_SCRIPT_RE.test(l.text)).length;
+  const latinCount = withoutJunk.filter((l) => LATIN_WORD_RE.test(l.text) && !INDIC_SCRIPT_RE.test(l.text)).length;
+  if (indicCount >= 4 && latinCount >= 4) {
+    return withoutJunk.filter((l) => !l.text.trim() || INDIC_SCRIPT_RE.test(l.text));
+  }
+  return withoutJunk;
+}
+
 function toResult(source: LyricsSourceId, parsed: Parsed): LyricsResult {
-  const lines = withBackgroundVocals(parsed.lines);
+  const cleaned = cleanProviderLines(parsed.lines);
+  const lines = withBackgroundVocals(cleaned);
   const wordSynced = lines.some((l) => l.words.length);
   const synced = lines.some((l) => l.timeMs > 0 || l.words.length);
   return {
@@ -79,7 +100,43 @@ function toResult(source: LyricsSourceId, parsed: Parsed): LyricsResult {
     wordSynced,
     synced,
     syncMode: wordSynced ? 'provider-word' : synced ? 'provider-line' : 'plain',
+    ...(synced ? {} : { rawLines: lines }),
   };
+}
+
+/**
+ * Upgrades or re-aligns a LyricsResult using newly arrived AI vocal bounds
+ * (intro delay, middle instrumental breaks, and vocal onset peaks).
+ */
+export function realignWithVocalBounds(
+  result: LyricsResult,
+  durationMs: number,
+  vocalBounds: VocalBounds,
+): LyricsResult {
+  if (result.syncMode === 'provider-word') return result;
+  if (result.rawLines) {
+    const aligned = alignPlainLyrics(result.rawLines, durationMs, vocalBounds);
+    if (!aligned.some((l) => l.timeMs > 0 || l.words.length > 0)) return result;
+    return {
+      ...result,
+      lines: aligned,
+      ttml: writeTtml(aligned),
+      synced: true,
+      wordSynced: aligned.some((l) => l.words.length > 0),
+      syncMode: 'aligned-plain',
+    };
+  }
+  if (result.synced) {
+    const upgraded = synthesizeWordsForLines(result.lines, durationMs, vocalBounds.vocalOnsetsMs);
+    return {
+      ...result,
+      lines: upgraded,
+      ttml: writeTtml(upgraded),
+      wordSynced: upgraded.some((l) => l.words.length > 0),
+      syncMode: 'synthesized-word',
+    };
+  }
+  return result;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {

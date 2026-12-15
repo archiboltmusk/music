@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { usePlayer } from '@/state/player';
+import { analyzer } from '@/playback/automix/analysis/analyzer';
 import { queryClient } from '@/lib/queryClient';
 import { onGranted } from './http';
 import { useLyricsOverrides } from './localOverrides';
 import { line } from './model';
-import { forgetLyrics, lookupLyrics, type LyricsResult, type SourceState } from './repository';
+import { forgetLyrics, lookupLyrics, realignWithVocalBounds, type LyricsResult, type SourceState } from './repository';
 import { useLyricsSettings } from './settings';
 import type { LyricsSourceId } from './sources';
 import { applyOffsetToLines, synthesizeWordsForLines } from './syncSynthesis';
 import { writeTtml } from './ttml';
+import { extractVocalBounds } from './vocalAligner';
 
 /** Per track: the provider the user picked in the panel, and how each provider's search went. */
 interface LyricsUi {
@@ -95,15 +97,38 @@ export function useLyrics() {
     },
   });
 
-  const data = useMemo(() => {
+  const [vocalRevision, setVocalRevision] = useState(0);
+
+  useEffect(() => {
+    if (!videoId || videoId.startsWith('src:') || !autoSyncTiming) return;
     const base = query.data;
+    if (base && base.syncMode !== 'provider-word') {
+      analyzer.request(videoId, { title: effectiveTitle, artist: effectiveArtist }, true);
+    }
+    let notified = Boolean(analyzer.get(videoId)?.vocals?.length);
+    return analyzer.subscribe(() => {
+      if (!notified && analyzer.get(videoId)?.vocals?.length) {
+        notified = true;
+        setVocalRevision((r) => r + 1);
+      }
+    });
+  }, [videoId, effectiveTitle, effectiveArtist, autoSyncTiming, query.data]);
+
+  const data = useMemo(() => {
+    let base = query.data;
+    if (base && videoId && autoSyncTiming && base.syncMode !== 'provider-word') {
+      const vocalBounds = extractVocalBounds(analyzer.get(videoId));
+      if (vocalBounds) {
+        base = realignWithVocalBounds(base, Math.round(durationSec * 1000), vocalBounds);
+      }
+    }
     if (!base && !custom && !tapped) return base;
 
     let lines = custom ? custom.lines : base ? base.lines : [];
     let syncMode = custom ? (custom.wordSynced ? 'synthesized-word' : custom.synced ? 'aligned-plain' : 'plain') : base?.syncMode;
     let synced = custom ? custom.synced : (base?.synced ?? false);
     let wordSynced = custom ? custom.wordSynced : (base?.wordSynced ?? false);
-    let changed = Boolean(custom);
+    let changed = Boolean(custom) || base !== query.data;
 
     if (tapped && tapped.lines.length > 0) {
       const baseTapped = tapped.lines.map((t) => line(t.timeMs, t.text));
@@ -129,7 +154,7 @@ export function useLyrics() {
       wordSynced,
       syncMode,
     } satisfies LyricsResult;
-  }, [query.data, custom, tapped, offsetMs, durationSec]);
+  }, [query.data, custom, tapped, offsetMs, durationSec, videoId, autoSyncTiming, vocalRevision]);
 
   return { ...query, data };
 }
