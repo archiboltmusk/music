@@ -610,6 +610,7 @@ private final class NativePlaybackEngine: @unchecked Sendable {
   private var ffmpegProcess: Process?
   private var readTask: DispatchWorkItem?
   private var progressTimer: DispatchSourceTimer?
+  private var configObserver: NSObjectProtocol?
 
   private var activeUrl: String = ""
   private var isActive = false
@@ -699,6 +700,10 @@ private final class NativePlaybackEngine: @unchecked Sendable {
 
   private func stopLocked() {
     generation &+= 1
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+      configObserver = nil
+    }
     progressTimer?.cancel()
     progressTimer = nil
     readTask?.cancel()
@@ -834,6 +839,23 @@ private final class NativePlaybackEngine: @unchecked Sendable {
     self.framesScheduled = 0
     self.streamEnded = false
     let myGen = self.generation
+    self.configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: newEngine,
+      queue: nil
+    ) { [weak self] _ in
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard let self else { return }
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.generation == myGen, self.isActive, self.isPlaying, !self.streamEnded else { return }
+        self.configureEqLocked()
+        if !newEngine.isRunning {
+          try? newEngine.start()
+        }
+        newPlayer.play()
+      }
+    }
     newPlayer.play()
 
     let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))

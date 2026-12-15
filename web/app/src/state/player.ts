@@ -824,6 +824,13 @@ function ensureQualityMonitorLoop(): void {
       }
     };
     const onDeviceChange = () => {
+      const s0 = usePlayer.getState();
+      void applyOutputDevice(s0.outputDeviceId).then(() => {
+        if (graph?.ctx.state === 'suspended') {
+          const st = usePlayer.getState().status;
+          if (st === 'playing' || st === 'buffering') void graph.ctx.resume();
+        }
+      });
       void refreshHardwareAudioStatus().then(() => {
         const s = usePlayer.getState();
         if (s.nowPlaying?.stream) {
@@ -934,7 +941,9 @@ async function applyOutputDevice(deviceId: string): Promise<void> {
     try {
       await ctx.setSinkId(sinkTarget);
     } catch {
-      // Fallback to element-level setSinkId or default device.
+      if (sinkTarget !== '') {
+        await ctx.setSinkId('').catch(() => {});
+      }
     }
   }
   for (const deck of decks ?? []) {
@@ -943,7 +952,9 @@ async function applyOutputDevice(deviceId: string): Promise<void> {
       try {
         await audioWithSink.setSinkId(sinkTarget);
       } catch {
-        // Ignore unsupported device errors.
+        if (sinkTarget !== '') {
+          await audioWithSink.setSinkId('').catch(() => {});
+        }
       }
     }
   }
