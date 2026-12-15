@@ -5,7 +5,7 @@ import { detectLyricsBucket, rankEnabledSources, recordProviderOutcome, type Pro
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
 import { artistForLyricsSearch, forLyricsSearch, sourceById, type LyricsSourceId } from './sources';
-import { alignPlainLyrics, synthesizeWordsForLines, type VocalBounds } from './syncSynthesis';
+import { alignPlainLyrics, autoCorrectSyncOffset, synthesizeWordsForLines, type VocalBounds } from './syncSynthesis';
 import { writeTtml } from './ttml';
 import { getCachedVocalBounds } from './vocalAligner';
 
@@ -127,7 +127,8 @@ export function realignWithVocalBounds(
     };
   }
   if (result.synced) {
-    const upgraded = synthesizeWordsForLines(result.lines, durationMs, vocalBounds.vocalOnsetsMs);
+    const corrected = autoCorrectSyncOffset(result.lines, vocalBounds);
+    const upgraded = synthesizeWordsForLines(corrected, durationMs, vocalBounds.vocalOnsetsMs);
     return {
       ...result,
       lines: upgraded,
@@ -264,7 +265,8 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
   if (winner && autoSyncTiming && !winner.wordSynced) {
     const vocalBounds = await getCachedVocalBounds(track.videoId);
     if (winner.synced) {
-      const upgraded = synthesizeWordsForLines(winner.lines, track.durationMs, vocalBounds?.vocalOnsetsMs);
+      const corrected = autoCorrectSyncOffset(winner.lines, vocalBounds);
+      const upgraded = synthesizeWordsForLines(corrected, track.durationMs, vocalBounds?.vocalOnsetsMs);
       winner = {
         ...winner,
         lines: upgraded,

@@ -378,6 +378,43 @@ export function alignPlainLyrics(
   return synthesizeWordsForLines(timed, estDuration, vocalBounds?.vocalOnsetsMs);
 }
 
+function isInsideVoicedRegion(timeMs: number, regions: readonly VoicedRegion[], toleranceMs = 600): boolean {
+  return regions.some((r) => timeMs >= r.startMs - toleranceMs && timeMs <= r.endMs + toleranceMs);
+}
+
+/**
+ * Automatically detects and corrects global intro/master offset drift on
+ * line-synced lyrics using the AI vocal mask (`firstVocalMs` + `voicedRegions`),
+ * only applying the shift when it strictly improves alignment with sung vocals.
+ */
+export function autoCorrectSyncOffset(
+  lines: readonly LyricLine[],
+  vocalBounds?: VocalBounds | null,
+): LyricLine[] {
+  if (!vocalBounds || vocalBounds.firstVocalMs === undefined || !vocalBounds.voicedRegions?.length) {
+    return [...lines];
+  }
+  const sung = lines.filter((l) => !isGap(l) && l.text.trim().length > 0 && !isSectionHeader(l.text));
+  if (sung.length < 2) return [...lines];
+
+  const firstLine = sung[0]!;
+  const delta = Math.round(vocalBounds.firstVocalMs - firstLine.timeMs);
+  if (Math.abs(delta) < 900 || Math.abs(delta) > 20_000) return [...lines];
+
+  const regions = vocalBounds.voicedRegions;
+  let beforeHits = 0;
+  let afterHits = 0;
+  for (const l of sung) {
+    if (isInsideVoicedRegion(l.timeMs, regions)) beforeHits++;
+    if (isInsideVoicedRegion(Math.max(0, l.timeMs + delta), regions)) afterHits++;
+  }
+
+  if (afterHits > beforeHits && afterHits / sung.length >= 0.5) {
+    return applyOffsetToLines(lines, delta);
+  }
+  return [...lines];
+}
+
 function shiftWord(w: LyricWord, offsetMs: number): LyricWord {
   const startMs = Math.max(0, w.startMs + offsetMs);
   const endMs = Math.max(startMs, w.endMs + offsetMs);

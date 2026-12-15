@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { line } from './model';
 import { exportLrc } from './localOverrides';
-import { alignPlainLyrics, applyOffsetToLines, splitWordIntoSyllables, synthesizeWordsForLines } from './syncSynthesis';
+import { alignPlainLyrics, applyOffsetToLines, autoCorrectSyncOffset, splitWordIntoSyllables, synthesizeWordsForLines } from './syncSynthesis';
 
 describe('splitWordIntoSyllables', () => {
   it('splits English multi-syllable words cleanly', () => {
@@ -91,5 +91,37 @@ describe('applyOffsetToLines & exportLrc', () => {
     const lrc = exportLrc(synced, { title: 'Test', artist: 'Artist' });
     expect(lrc).toContain('[ti:Test]');
     expect(lrc).toContain('[00:12.34]<00:12.34>Hello');
+  });
+});
+
+describe('autoCorrectSyncOffset', () => {
+  it('automatically shifts line-synced lyrics to match intro delay when voiced regions confirm improvement', () => {
+    const lrc = [
+      line(4_000, 'Intro verse line one'),
+      line(9_000, 'Intro verse line two'),
+      line(14_000, 'Intro verse line three'),
+      line(19_000, 'Intro verse line four'),
+    ];
+    const corrected = autoCorrectSyncOffset(lrc, {
+      firstVocalMs: 11_000,
+      lastVocalMs: 30_000,
+      voicedRegions: [{ startMs: 11_000, endMs: 28_000 }],
+    });
+    expect(corrected[0]!.timeMs).toBe(11_000);
+    expect(corrected[1]!.timeMs).toBe(16_000);
+  });
+
+  it('leaves lyrics untouched when shifting does not improve voiced-region alignment', () => {
+    const lrc = [
+      line(10_000, 'Already aligned one'),
+      line(15_000, 'Already aligned two'),
+      line(20_000, 'Already aligned three'),
+    ];
+    const corrected = autoCorrectSyncOffset(lrc, {
+      firstVocalMs: 5_000,
+      lastVocalMs: 25_000,
+      voicedRegions: [{ startMs: 9_800, endMs: 22_000 }],
+    });
+    expect(corrected[0]!.timeMs).toBe(10_000);
   });
 });

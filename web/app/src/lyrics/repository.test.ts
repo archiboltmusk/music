@@ -68,4 +68,29 @@ describe('lookupLyrics', () => {
     const secondStanza = updated.lines.find((l) => l.text === 'তুমি বারণ করলে আমার');
     expect(secondStanza?.timeMs).toBeGreaterThanOrEqual(95_000);
   });
+
+  it('auto-corrects global intro offset drift on line-synced lyrics', () => {
+    const synced = [
+      line(3_000, 'First line early'),
+      line(8_000, 'Second line early'),
+      line(13_000, 'Third line early'),
+    ];
+    const initial = {
+      source: 'lrclib' as const,
+      label: 'LRCLIB',
+      lines: synced,
+      ttml: '<tt/>',
+      wordSynced: false,
+      synced: true,
+      syncMode: 'provider-line' as const,
+    };
+    const updated = realignWithVocalBounds(initial, 60_000, {
+      firstVocalMs: 9_000,
+      lastVocalMs: 25_000,
+      voicedRegions: [{ startMs: 9_000, endMs: 22_000 }],
+    });
+    expect(updated.syncMode).toBe('synthesized-word');
+    expect(updated.lines[0]!.timeMs).toBe(9_000);
+    expect(updated.lines[1]!.timeMs).toBe(14_000);
+  });
 });

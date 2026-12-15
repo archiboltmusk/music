@@ -31,8 +31,8 @@ export function useTurnOnAutomix(): { turnOn: () => void; dialog: ReactNode } {
   });
 
   const turnOn = useCallback(() => {
-    if (!usePlayer.getState().automix) ask();
-  }, [ask]);
+    if (!usePlayer.getState().automix) enable();
+  }, [enable]);
 
   return { turnOn, dialog };
 }
