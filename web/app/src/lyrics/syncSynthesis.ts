@@ -247,21 +247,40 @@ function entryWeight(l: LyricLine): number {
   return Math.max(4, graphemes * 0.35 + (PUNCTUATION_PAUSE.test(l.text) ? 1.2 : 0));
 }
 
+function snapToNearestOnset(targetMs: number, minMs: number, onsets?: readonly number[]): number {
+  if (!onsets?.length) return targetMs;
+  let best = targetMs;
+  let bestDist = 400;
+  for (const onset of onsets) {
+    if (onset < minMs) continue;
+    const dist = Math.abs(onset - targetMs);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = onset;
+    }
+  }
+  return best;
+}
+
 function alignWithinWindow(
   entries: readonly LyricLine[],
   startMs: number,
   endMs: number,
+  vocalOnsetsMs?: readonly number[],
 ): LyricLine[] {
   const spanMs = Math.max(entries.length * 400, endMs - startMs);
   const weights = entries.map(entryWeight);
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
   let cursor = startMs;
+  let prevEnd = startMs;
   const out: LyricLine[] = [];
   for (let i = 0; i < entries.length; i++) {
     const orig = entries[i]!;
     const sliceMs = Math.round((weights[i]! / totalWeight) * spanMs);
-    const lineStart = Math.round(cursor);
-    const lineEnd = Math.round(cursor + Math.max(350, sliceMs));
+    const rawStart = Math.round(cursor);
+    const lineStart = i === 0 || isGap(orig) ? rawStart : snapToNearestOnset(rawStart, prevEnd, vocalOnsetsMs);
+    const lineEnd = Math.max(lineStart + 350, Math.round(cursor + Math.max(350, sliceMs)));
+    prevEnd = lineStart + 120;
     cursor += sliceMs;
     if (isGap(orig)) {
       out.push(line(lineStart, ''));
@@ -335,7 +354,7 @@ export function alignPlainLyrics(
         const avail = Math.max(st.length * 400, reg.endMs - regCursor);
         const alloc = s === stanzas.length - 1 ? avail : Math.min(avail, neededMs);
         const stEnd = Math.min(reg.endMs, regCursor + alloc);
-        timed.push(...alignWithinWindow(st, regCursor, stEnd));
+        timed.push(...alignWithinWindow(st, regCursor, stEnd, vocalBounds?.vocalOnsetsMs));
         if (s < stanzas.length - 1) timed.push(line(Math.round(stEnd), ''));
         regCursor = stEnd + 80;
       }
@@ -354,7 +373,7 @@ export function alignPlainLyrics(
       : Math.round(estDuration * 0.94);
 
   const spanMs = Math.max(sungLines.length * 900, endWindowMs - startWindowMs);
-  const timed = alignWithinWindow(usable, startWindowMs, startWindowMs + spanMs);
+  const timed = alignWithinWindow(usable, startWindowMs, startWindowMs + spanMs, vocalBounds?.vocalOnsetsMs);
 
   return synthesizeWordsForLines(timed, estDuration, vocalBounds?.vocalOnsetsMs);
 }
