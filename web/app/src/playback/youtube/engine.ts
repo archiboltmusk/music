@@ -21,6 +21,7 @@ import { getBridge } from '@/extension/bridge';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
 import { isLossless, summary } from '@/addons/format';
 import { mimeTypeFor, MEDIA_SCHEME, proxied } from '@/addons/media';
+import { useIndiaMusic } from '@/data/india/preferences';
 import { addonStreamFor, clearAddonLookups, isAddonKey, streamForKey, type ResolvedAddonStream } from '@/addons/resolve';
 import { activeAddons, ensureAddonsLoaded, lengthSlackSec, useAddons } from '@/addons/store';
 import {
@@ -858,7 +859,9 @@ export class YouTubeEngine {
   ): Promise<boolean> {
     if (!byHand && upgradesRefused(videoId)) return false;
     await ensureAddonsLoaded();
-    if (!useAddons.getState().playFromAddons || !activeAddons().length) return false;
+    if (!useAddons.getState().playFromAddons || (!activeAddons().length && !useIndiaMusic.getState().jiosaavnAudio)) {
+      return false;
+    }
     const abort = (this.trackAbort ??= new AbortController());
     let generation = this.generation;
     beginUpgrade(videoId);

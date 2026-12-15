@@ -15,9 +15,11 @@ export default function ContentSettingsPage() {
   const storefront = useIndiaMusic((s) => s.storefront);
   const languages = useIndiaMusic((s) => s.languages);
   const jiosaavnLyrics = useIndiaMusic((s) => s.jiosaavnLyrics);
+  const jiosaavnAudio = useIndiaMusic((s) => s.jiosaavnAudio);
   const setStorefront = useIndiaMusic((s) => s.setStorefront);
   const toggleLanguage = useIndiaMusic((s) => s.toggleLanguage);
   const setJioSaavnLyrics = useIndiaMusic((s) => s.setJioSaavnLyrics);
+  const setJioSaavnAudio = useIndiaMusic((s) => s.setJioSaavnAudio);
 
   const showDailyMixes = useContentPrefs((s) => s.showDailyMixes);
   const showRecentlyPlayed = useContentPrefs((s) => s.showRecentlyPlayed);
@@ -80,6 +82,14 @@ export default function ContentSettingsPage() {
               ))}
             </div>
           </div>
+
+          <Toggle
+            label="JioSaavn 320 kbps Direct Audio"
+            detail="Stream matching tracks directly from JioSaavn at 320 kbps AAC, with automatic fallback to YouTube."
+            icon={<Sparkles size={18} />}
+            checked={jiosaavnAudio}
+            onChange={setJioSaavnAudio}
+          />
 
           <Toggle
             label="JioSaavn Indian Lyrics"

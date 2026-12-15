@@ -1,7 +1,10 @@
 import { lyricsGet, urlWith } from '@/lyrics/http';
 import { decodeEntities, plainLines, type Parsed } from '@/lyrics/parse';
+import { queries, ranked, sharesArtist, withinSeconds, type MatchTarget } from '@/data/match/trackMatcher';
+import { decryptDesEcbBase64 } from './desEcb';
 
 const SAAVN_API = 'https://www.jiosaavn.com/api.php';
+const SAAVN_DES_KEY = '38346591';
 
 export interface JioSaavnSongHit {
   id: string;
@@ -13,6 +16,8 @@ export interface JioSaavnSongHit {
   durationSec: number;
   hasLyrics: boolean;
   artworkUrl: string | null;
+  encryptedMediaUrl: string | null;
+  has320kbps: boolean;
 }
 
 interface RawSaavnSong {
@@ -30,6 +35,8 @@ interface RawSaavnSong {
     primary_artists?: string;
     singers?: string;
     music?: string;
+    encrypted_media_url?: string;
+    '320kbps'?: string;
     artistMap?: { primary_artists?: { name?: string }[] };
   };
   primary_artists?: string;
@@ -99,6 +106,8 @@ export async function searchJioSaavnSongs(query: string, limit = 8): Promise<Jio
         durationSec,
         hasLyrics,
         artworkUrl: upgradeArtwork(r.image),
+        encryptedMediaUrl: info?.encrypted_media_url?.trim() || null,
+        has320kbps: info?.['320kbps'] === 'true',
       };
     });
 }
@@ -166,4 +175,77 @@ export async function findJioSaavnLyrics(title: string, artist: string, duration
 
   if (!bestHit || bestScore < 3) return null;
   return fetchJioSaavnLyricsById(bestHit.id);
+}
+
+/**
+ * Decrypts JioSaavn's DES-ECB Base64 `encrypted_media_url` and optionally
+ * upgrades the stream suffix to `_320.mp4` (320 kbps AAC).
+ */
+export function decryptJioSaavnMediaUrl(encryptedMediaUrl: string, prefer320 = true): string | null {
+  if (!encryptedMediaUrl.trim()) return null;
+  const decrypted = decryptDesEcbBase64(encryptedMediaUrl, SAAVN_DES_KEY);
+  if (!decrypted || !/^https?:\/\//i.test(decrypted)) return null;
+  if (prefer320) {
+    return decrypted.replace(/_(96|160)\.mp4(\?.*)?$/i, '_320.mp4$2');
+  }
+  return decrypted;
+}
+
+export interface JioSaavnAudioCandidate {
+  id: string;
+  title: string;
+  artist: string;
+  durationSec: number;
+  url: string;
+  fallbackUrl: string | null;
+  kbps: 320 | 160;
+}
+
+/**
+ * Finds strict-matched JioSaavn audio stream candidates (320 kbps AAC when available)
+ * using TrackMatcher's version-aware ranking and duration tolerance.
+ */
+export async function findJioSaavnAudioCandidates(
+  target: MatchTarget,
+  slackSec: number,
+): Promise<JioSaavnAudioCandidate[]> {
+  const searchQueries = queries(target).slice(0, 2);
+  if (!searchQueries.length) return [];
+
+  const seen = new Map<string, JioSaavnSongHit>();
+  for (const q of searchQueries) {
+    const hits = await searchJioSaavnSongs(q, 10).catch(() => []);
+    for (const h of hits) {
+      if (h.encryptedMediaUrl && !seen.has(h.id)) seen.set(h.id, h);
+    }
+    if (seen.size >= 6) break;
+  }
+  if (!seen.size) return [];
+
+  const ordered = ranked([...seen.values()], target);
+  const out: JioSaavnAudioCandidate[] = [];
+
+  for (const hit of ordered) {
+    if (!hit.encryptedMediaUrl) continue;
+    if (target.durationSec && hit.durationSec > 0 && !withinSeconds(hit, target, slackSec)) continue;
+    if (target.artist?.trim() && hit.artist && !sharesArtist(target.artist, hit.artist)) continue;
+
+    const decrypted = decryptJioSaavnMediaUrl(hit.encryptedMediaUrl, hit.has320kbps);
+    if (!decrypted) continue;
+
+    const upgraded320 = hit.has320kbps ? decrypted : null;
+    const fallback160 = decrypted.replace(/_(96|320)\.mp4(\?.*)?$/i, '_160.mp4$2');
+    out.push({
+      id: hit.id,
+      title: hit.title,
+      artist: hit.artist,
+      durationSec: hit.durationSec,
+      url: upgraded320 ?? fallback160,
+      fallbackUrl: upgraded320 && fallback160 !== upgraded320 ? fallback160 : null,
+      kbps: upgraded320 ? 320 : 160,
+    });
+    if (out.length >= 3) break;
+  }
+
+  return out;
 }

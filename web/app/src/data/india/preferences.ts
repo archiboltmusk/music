@@ -57,9 +57,11 @@ interface IndiaMusicState {
   storefront: StorefrontPreference;
   languages: IndianLanguageId[];
   jiosaavnLyrics: boolean;
+  jiosaavnAudio: boolean;
   setStorefront: (storefront: StorefrontPreference) => void;
   toggleLanguage: (lang: IndianLanguageId) => void;
   setJioSaavnLyrics: (enabled: boolean) => void;
+  setJioSaavnAudio: (enabled: boolean) => void;
 }
 
 export const useIndiaMusic = create<IndiaMusicState>()(
@@ -68,6 +70,7 @@ export const useIndiaMusic = create<IndiaMusicState>()(
       storefront: 'in',
       languages: ['hindi', 'bengali', 'punjabi', 'indie'],
       jiosaavnLyrics: true,
+      jiosaavnAudio: true,
       setStorefront: (storefront) => set({ storefront }),
       toggleLanguage: (lang) =>
         set((s) => {
@@ -76,6 +79,7 @@ export const useIndiaMusic = create<IndiaMusicState>()(
           return { languages: next.length > 0 ? next : [lang] };
         }),
       setJioSaavnLyrics: (jiosaavnLyrics) => set({ jiosaavnLyrics }),
+      setJioSaavnAudio: (jiosaavnAudio) => set({ jiosaavnAudio }),
     }),
     { name: 'bitchord:india-music', version: 1 },
   ),

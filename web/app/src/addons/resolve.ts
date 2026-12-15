@@ -1,4 +1,6 @@
 import { config } from '@/config';
+import { findJioSaavnAudioCandidates } from '@/data/india/jiosaavn';
+import { useIndiaMusic } from '@/data/india/preferences';
 import { queries, ranked, searchableTitle, sharesArtist, withinSeconds, type MatchTarget } from '@/data/match/trackMatcher';
 import { trackLog } from '@/playback/trackLog';
 import { AddonNotFound } from './client';
@@ -446,6 +448,58 @@ function adaptiveOrder(sources: AddonConfig[], target: MatchTarget): AddonConfig
  * - Lossless answer: waits up to 700 ms for higher-ranked addons to beat it.
  * - Lossy answer: waits up to 1.6 s for a lossless copy, then starts fast.
  */
+async function resolveBuiltinJioSaavn(
+  target: MatchTarget,
+  signal: AbortSignal,
+  onAttempt: (status: AddonLookupStatus, detail: string) => void,
+): Promise<ResolvedAddonStream | null> {
+  if (signal.aborted) return null;
+  try {
+    const candidates = await findJioSaavnAudioCandidates(target, lengthSlackSec());
+    if (signal.aborted) return null;
+    if (!candidates.length) {
+      onAttempt('miss', 'No strict JioSaavn match');
+      return null;
+    }
+    for (const candidate of candidates) {
+      if (signal.aborted) return null;
+      let url = candidate.url;
+      let kbps: number = candidate.kbps;
+      let probe = await probeStreamUrl(url, null);
+      if (!probe.ok && candidate.fallbackUrl) {
+        url = candidate.fallbackUrl;
+        kbps = 160;
+        probe = await probeStreamUrl(url, null);
+      }
+      if (!probe.ok) continue;
+      const format: StreamFormat = {
+        codec: 'aac',
+        kbps,
+        sampleRateHz: probe.sampleRateHz ?? 44100,
+        bitDepth: null,
+      };
+      trackLog.d(`JioSaavn: matched "${candidate.title}" (${summary(format)})`);
+      onAttempt('hit', summary(format));
+      return {
+        url,
+        transport: null,
+        format,
+        channels: 2,
+        durationSec: candidate.durationSec || null,
+        configId: 'jiosaavn',
+        sourceName: 'JioSaavn',
+        trackId: candidate.id,
+        belowRequest: false,
+      };
+    }
+    onAttempt('probe_failed', 'JioSaavn stream probe failed');
+    return null;
+  } catch (error) {
+    onAttempt('error', describe(error));
+    return null;
+  }
+}
+
 export async function addonStreamFor(
   target: MatchTarget,
   signal?: AbortSignal,
@@ -462,7 +516,8 @@ export async function addonStreamFor(
     }
     return true;
   });
-  if (!rawSources.length) return null;
+  const useJioSaavn = useIndiaMusic.getState().jiosaavnAudio && exclude !== 'jiosaavn';
+  if (!rawSources.length && !useJioSaavn) return null;
   const sources = adaptiveOrder(rawSources, target);
 
   const raceController = new AbortController();
@@ -512,7 +567,36 @@ export async function addonStreamFor(
       ),
     ]);
   });
-  const answers: (ResolvedAddonStream | null | undefined)[] = sources.map(() => undefined);
+  if (useJioSaavn) {
+    runs.push(
+      Promise.race([
+        resolveBuiltinJioSaavn(target, raceController.signal, (status, detail) => {
+          attempts.set('jiosaavn', {
+            configId: 'jiosaavn',
+            sourceName: 'JioSaavn',
+            status,
+            detail,
+            latencyMs: Math.round(performance.now() - startedAt),
+          });
+        }),
+        new Promise<null>((resolve) =>
+          setTimeout(() => {
+            if (!attempts.has('jiosaavn')) {
+              attempts.set('jiosaavn', {
+                configId: 'jiosaavn',
+                sourceName: 'JioSaavn',
+                status: 'error',
+                detail: 'Timed out',
+                latencyMs: raceTimeoutMs,
+              });
+            }
+            resolve(null);
+          }, raceTimeoutMs),
+        ),
+      ]),
+    );
+  }
+  const answers: (ResolvedAddonStream | null | undefined)[] = runs.map(() => undefined);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -528,16 +612,29 @@ export async function addonStreamFor(
         title: target.title,
         artist: target.artist ?? '',
         timestamp: Date.now(),
-        attempts: sources.map(
-          (s) =>
-            attempts.get(s.id) ?? {
-              configId: s.id,
-              sourceName: addonName(s),
-              status: 'miss',
-              detail: 'Skipped (faster match won)',
-              latencyMs: Math.round(performance.now() - startedAt),
-            },
-        ),
+        attempts: [
+          ...sources.map(
+            (s) =>
+              attempts.get(s.id) ?? {
+                configId: s.id,
+                sourceName: addonName(s),
+                status: 'miss' as const,
+                detail: 'Skipped (faster match won)',
+                latencyMs: Math.round(performance.now() - startedAt),
+              },
+          ),
+          ...(useJioSaavn
+            ? [
+                attempts.get('jiosaavn') ?? {
+                  configId: 'jiosaavn',
+                  sourceName: 'JioSaavn',
+                  status: 'miss' as const,
+                  detail: 'Skipped (faster match won)',
+                  latencyMs: Math.round(performance.now() - startedAt),
+                },
+              ]
+            : []),
+        ],
       };
       for (const attempt of attempts.values()) {
         const prev = addonHitStats.get(attempt.configId) ?? { hits: 0, misses: 0 };
