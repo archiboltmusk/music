@@ -250,7 +250,7 @@ function entryWeight(l: LyricLine): number {
 function snapToNearestOnset(targetMs: number, minMs: number, onsets?: readonly number[]): number {
   if (!onsets?.length) return targetMs;
   let best = targetMs;
-  let bestDist = 400;
+  let bestDist = 650;
   for (const onset of onsets) {
     if (onset < minMs) continue;
     const dist = Math.abs(onset - targetMs);
