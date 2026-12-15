@@ -8,6 +8,8 @@ export type EqPresetId =
   | 'airpods-pro-2'
   | 'sony-xm5'
   | 'hd600'
+  | 'bose-qc'
+  | 'beats-studio'
   | 'bass-boost'
   | 'vocal-clarity'
   | 'custom';
@@ -51,6 +53,18 @@ export const EQ_PRESETS: readonly EqPreset[] = [
     label: 'Sennheiser HD 600 (AutoEQ)',
     description: 'Harman target: restores deep sub-bass extension',
     bands: [4.5, 3.5, 1.5, -0.5, -0.5, 0, -0.5, 0.5, 1.0, 1.5],
+  },
+  {
+    id: 'bose-qc',
+    label: 'Bose QuietComfort (AutoEQ)',
+    description: 'Harman target: cleans upper-bass warmth & opens mids',
+    bands: [0.5, -1.5, -2.5, -1.0, 0.5, 1.5, 2.0, 1.5, 0.5, 1.0],
+  },
+  {
+    id: 'beats-studio',
+    label: 'Beats Studio (AutoEQ)',
+    description: 'Harman target: balances heavy bass & lifts vocal clarity',
+    bands: [-2.0, -3.5, -2.5, -0.5, 1.0, 2.0, 2.5, 2.0, 1.0, 1.5],
   },
   {
     id: 'bass-boost',
@@ -102,6 +116,22 @@ export function normalizeEqBands(bands: readonly number[] | undefined | null): n
 export function presetBandsFor(preset: EqPresetId): number[] {
   const found = EQ_PRESETS.find((p) => p.id === preset);
   return found ? [...found.bands] : [...ZERO_EQ_BANDS];
+}
+
+/**
+ * Matches a connected audio output device name to its Harman-target AutoEQ preset.
+ */
+export function detectAutoEqPreset(deviceName: string | null | undefined, isAirPods = false): EqPresetId | null {
+  const name = (deviceName ?? '').trim();
+  if (isAirPods || /\bairpods\b/i.test(name)) {
+    return /\bmax\b/i.test(name) ? 'airpods-max' : 'airpods-pro-2';
+  }
+  if (!name) return null;
+  if (/\b(?:wh|wf)-?1000xm[345]|sony\b.*\bxm[345]\b/i.test(name)) return 'sony-xm5';
+  if (/\b(?:hd\s?600|hd\s?650|hd\s?6xx)\b/i.test(name)) return 'hd600';
+  if (/\bbose\b.*\b(?:quietcomfort|qc\s?\d+|ultra)\b/i.test(name)) return 'bose-qc';
+  if (/\bbeats\b.*\b(?:studio|solo)\b/i.test(name)) return 'beats-studio';
+  return null;
 }
 
 export function isDspActive(settings: DspSettings): boolean {

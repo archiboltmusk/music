@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { proxied } from '@/addons/media';
+import { exportLrc } from '@/lyrics/localOverrides';
+import { lookupLyrics } from '@/lyrics/repository';
 import { addonStreamFor, streamForKey, type ResolvedAddonStream } from '@/addons/resolve';
 import { isLossless } from '@/addons/format';
 import { useAddons } from '@/addons/store';
@@ -241,7 +243,28 @@ function buildFlacPictureBlock(imageBytes: Uint8Array, mimeType: string): Uint8A
   return out;
 }
 
-async function injectFlacMetadata(bytes: Uint8Array, track: Track): Promise<Uint8Array> {
+async function resolveDownloadLrc(track: Track): Promise<string | null> {
+  try {
+    const artist = track.artists.map((a) => a.name).join(', ');
+    const found = await Promise.race([
+      lookupLyrics({
+        videoId: track.videoId,
+        title: track.title,
+        artist,
+        durationMs: (track.durationSec ?? 0) * 1000,
+        album: track.album?.name ?? null,
+      }),
+      new Promise<null>((r) => setTimeout(() => r(null), 4_000)),
+    ]);
+    if (!found?.lines.length) return null;
+    const lrc = exportLrc(found.lines, { title: track.title, artist });
+    return lrc.trim() ? lrc : null;
+  } catch {
+    return null;
+  }
+}
+
+async function injectFlacMetadata(bytes: Uint8Array, track: Track, lrcText: string | null = null): Promise<Uint8Array> {
   if (bytes.byteLength < 42 || bytes[0] !== 0x66 || bytes[1] !== 0x4c || bytes[2] !== 0x61 || bytes[3] !== 0x43) {
     return bytes;
   }
@@ -266,6 +289,7 @@ async function injectFlacMetadata(bytes: Uint8Array, track: Track): Promise<Uint
       ['TITLE', track.title],
       ['ARTIST', track.artists.map((a) => a.name).join(', ')],
       ['ALBUM', track.album?.name ?? ''],
+      ...(lrcText ? ([['LYRICS', lrcText]] as [string, string][]) : []),
     ];
     existingBlocks.push({ type: 4, payload: buildVorbisCommentBlock(tags) });
 
@@ -303,7 +327,12 @@ async function injectFlacMetadata(bytes: Uint8Array, track: Track): Promise<Uint
   }
 }
 
-async function prepareFlacForSave(bytes: Uint8Array, ext: string, track: Track): Promise<Uint8Array> {
+async function prepareFlacForSave(
+  bytes: Uint8Array,
+  ext: string,
+  track: Track,
+  lrcText: string | null = null,
+): Promise<Uint8Array> {
   if (ext !== 'flac') return bytes;
   const info = inspectFlacStreamInfo(bytes);
   if (info?.valid) {
@@ -311,7 +340,7 @@ async function prepareFlacForSave(bytes: Uint8Array, ext: string, track: Track):
   } else {
     trackLog.w('download: .flac file failed fLaC STREAMINFO header check', track.videoId);
   }
-  return injectFlacMetadata(bytes, track);
+  return injectFlacMetadata(bytes, track, lrcText);
 }
 
 export async function downloadTrack(track: Track): Promise<void> {
@@ -326,10 +355,16 @@ export async function downloadTrack(track: Track): Promise<void> {
   setProgress(id, 0);
   toast(`Downloading “${track.title}”…`);
   try {
-    const file = await fetchTrackBytes(track, quality, (f) => setProgress(id, f));
-    const outBytes = await prepareFlacForSave(file.bytes, file.ext, track);
+    const [file, lrcText] = await Promise.all([
+      fetchTrackBytes(track, quality, (f) => setProgress(id, f)),
+      resolveDownloadLrc(track),
+    ]);
+    const outBytes = await prepareFlacForSave(file.bytes, file.ext, track, lrcText);
     await save(name, file.ext, outBytes);
-    trackLog.i(`download: saved ${(outBytes.byteLength / 1048576).toFixed(1)} MB .${file.ext}`, id);
+    if (lrcText) {
+      await save(name, 'lrc', new TextEncoder().encode(lrcText)).catch(() => {});
+    }
+    trackLog.i(`download: saved ${(outBytes.byteLength / 1048576).toFixed(1)} MB .${file.ext}${lrcText ? ' + .lrc' : ''}`, id);
   } catch (error) {
     trackLog.e(`download failed: ${String(error)}`, id);
     toast('Couldn’t download this song');
@@ -429,9 +464,15 @@ export async function downloadTracksBatch(tracks: Track[], label: string): Promi
     const name = artists ? `${artists} - ${track.title}` : track.title;
     setProgress(id, 0);
     try {
-      const file = await fetchTrackBytes(track, 'lossless', (f) => setProgress(id, f));
-      const outBytes = await prepareFlacForSave(file.bytes, file.ext, track);
+      const [file, lrcText] = await Promise.all([
+        fetchTrackBytes(track, 'lossless', (f) => setProgress(id, f)),
+        resolveDownloadLrc(track),
+      ]);
+      const outBytes = await prepareFlacForSave(file.bytes, file.ext, track, lrcText);
       await save(name, file.ext, outBytes);
+      if (lrcText) {
+        await save(name, 'lrc', new TextEncoder().encode(lrcText)).catch(() => {});
+      }
       done++;
     } catch (error) {
       failed++;

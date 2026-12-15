@@ -36,6 +36,7 @@ import { equalPowerCrossfade } from '@/playback/equalPowerFade';
 import { trackLog } from '@/playback/trackLog';
 import {
   DEFAULT_DSP_SETTINGS,
+  detectAutoEqPreset,
   isDspActive,
   isDspBypassed,
   normalizeEqBands,
@@ -624,15 +625,15 @@ function syncAirPodsAutoEq(status: AudioHardwareStatus | null): void {
     }
     return;
   }
-  if (status?.supported && status.isAirPods) {
-    const targetPreset: EqPresetId = /max/i.test(status.deviceName ?? '') ? 'airpods-max' : 'airpods-pro-2';
+  const detectedPreset = status?.supported ? detectAutoEqPreset(status.deviceName, status.isAirPods) : null;
+  if (detectedPreset) {
     if ((!s.eqEnabled && s.eqPreset === 'flat') || airPodsAutoApplied) {
-      if (s.eqEnabled && s.eqPreset === targetPreset && s.crossfeed && airPodsAutoApplied) return;
+      if (s.eqEnabled && s.eqPreset === detectedPreset && s.crossfeed && airPodsAutoApplied) return;
       airPodsAutoApplied = true;
       usePlayer.setState({
         eqEnabled: true,
-        eqPreset: targetPreset,
-        eqBands: presetBandsFor(targetPreset),
+        eqPreset: detectedPreset,
+        eqBands: presetBandsFor(detectedPreset),
         crossfeed: true,
       });
       syncAudioDsp();

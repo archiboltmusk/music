@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clampEqGainDb,
   DEFAULT_DSP_SETTINGS,
+  detectAutoEqPreset,
   EQ_BAND_FREQUENCIES,
   EQ_PRESETS,
   isDspActive,
@@ -42,5 +43,15 @@ describe('audioDsp', () => {
     expect(isDspActive({ ...DEFAULT_DSP_SETTINGS, spatialStage: true })).toBe(true);
     expect(isDspActive({ ...DEFAULT_DSP_SETTINGS, nightMode: true })).toBe(true);
     expect(isDspActive({ ...DEFAULT_DSP_SETTINGS, vocalReduction: 0.5 })).toBe(true);
+  });
+
+  it('auto-detects Harman AutoEQ presets for supported headphones', () => {
+    expect(detectAutoEqPreset('Anupam AirPods Max', true)).toBe('airpods-max');
+    expect(detectAutoEqPreset('AirPods Pro', true)).toBe('airpods-pro-2');
+    expect(detectAutoEqPreset('WH-1000XM5')).toBe('sony-xm5');
+    expect(detectAutoEqPreset('Sennheiser HD 650')).toBe('hd600');
+    expect(detectAutoEqPreset('Bose QuietComfort Ultra')).toBe('bose-qc');
+    expect(detectAutoEqPreset('Beats Studio Pro')).toBe('beats-studio');
+    expect(detectAutoEqPreset('MacBook Pro Speakers')).toBeNull();
   });
 });
