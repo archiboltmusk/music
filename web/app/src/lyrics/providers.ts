@@ -414,11 +414,20 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
     }
   }
   if (!synced && title && artist) {
-    const titleHits = json<{ syncedLyrics?: string; plainLyrics?: string; duration?: number }[]>(
+    const titleHits = json<{ syncedLyrics?: string; plainLyrics?: string; duration?: number; artistName?: string }[]>(
       await lyricsGet(urlWith('https://lrclib.net/api/search', { q: title })),
     );
+    const artistTokens = `${q.artist} ${q.title}`
+      .toLowerCase()
+      .split(/[^a-z0-9\u0900-\u0d7f]+/)
+      .filter((t) => t.length >= 3);
+    const matchesArtist = (hitArtist?: string) => {
+      if (!hitArtist) return false;
+      const lower = hitArtist.toLowerCase();
+      return artistTokens.some((tok) => lower.includes(tok));
+    };
     const filtered = (titleHits ?? [])
-      .filter((h) => secs <= 0 || h.duration == null || Math.abs(h.duration - secs) <= 5)
+      .filter((h) => matchesArtist(h.artistName) && (secs <= 0 || h.duration == null || Math.abs(h.duration - secs) <= 5))
       .sort((a, b) => Math.abs((a.duration ?? 0) - secs) - Math.abs((b.duration ?? 0) - secs));
     synced = filtered.find((h) => h.syncedLyrics?.trim())?.syncedLyrics;
     plain ??= filtered.find((h) => h.plainLyrics?.trim())?.plainLyrics;
