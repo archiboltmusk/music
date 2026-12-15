@@ -417,12 +417,13 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
     const titleHits = json<{ syncedLyrics?: string; plainLyrics?: string; duration?: number; artistName?: string }[]>(
       await lyricsGet(urlWith('https://lrclib.net/api/search', { q: title })),
     );
+    const STOP_WORDS = new Set(['feat', 'ft', 'presents', 'records', 'music', 'official', 'topic', 'the', 'and', 'with', 'from']);
     const artistTokens = `${q.artist} ${q.title}`
       .toLowerCase()
       .split(/[^a-z0-9\u0900-\u0d7f]+/)
-      .filter((t) => t.length >= 3);
+      .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
     const matchesArtist = (hitArtist?: string) => {
-      if (!hitArtist) return false;
+      if (!hitArtist || artistTokens.length === 0) return false;
       const lower = hitArtist.toLowerCase();
       return artistTokens.some((tok) => lower.includes(tok));
     };
