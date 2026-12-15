@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { ChevronRight, Download, Monitor, Palette, PlayCircle, Puzzle, Search, User, Users, Video, X } from 'lucide-react';
+import { ChevronRight, Download, Info, Monitor, Palette, PlayCircle, Puzzle, Search, User, Users, Video, X } from 'lucide-react';
 import { ensureAddonsLoaded, useAddons } from '@/addons/store';
 import { config } from '@/config';
 import { desktop } from '@/desktop';
@@ -125,6 +125,22 @@ export default function SettingsPage() {
             )}
           </Card>
         )}
+
+        <Card>
+          <a
+            href="https://github.com/archiboltmusk/music/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${settingsUi.integration} ${settingsUi.linkRow}`}
+          >
+            <Info size={20} />
+            <span className={settingsUi.integrationName}>About Music</span>
+            <span className={settingsUi.value}>
+              v1.10.4 · Latest
+              <ChevronRight size={16} />
+            </span>
+          </a>
+        </Card>
       </div>
     </div>
   );
