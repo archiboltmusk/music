@@ -203,6 +203,8 @@ interface PlayerState extends Settings {
   move: (from: number, to: number) => void;
   /** "Clear": the upcoming hand-queued tracks. The album or playlist and AutoPlay stay. */
   clearUpNext: () => void;
+  /** Removes already-played tracks before the current song. */
+  clearPlayed: () => void;
   next: () => void;
   previous: () => void;
   togglePlay: () => void;
@@ -1553,6 +1555,13 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const { queue, index } = get();
     const drop = new Set(upcomingUserQueueIndices(queue.map((e) => e.tier), index));
     set({ queue: queue.filter((_, i) => !drop.has(i)) });
+    intent();
+  },
+
+  clearPlayed() {
+    const { queue, index } = get();
+    if (index <= 0) return;
+    set({ queue: queue.slice(index), index: 0 });
     intent();
   },
 

@@ -88,6 +88,34 @@ function remember(configId: string, row: AddonTrack) {
   rows.set(trackKey(configId, row.id), row);
 }
 
+const NEGATIVE_CACHE_TTL_MS = 5 * 60_000;
+const negativeLookupCache = new Map<string, number>();
+
+function negativeCacheKey(sourceId: string, target: MatchTarget): string {
+  return `${sourceId}:${target.title.trim().toLowerCase()}:${(target.artist ?? '').trim().toLowerCase()}`;
+}
+
+function isNegativelyCached(sourceId: string, target: MatchTarget): boolean {
+  const key = negativeCacheKey(sourceId, target);
+  const expiresAt = negativeLookupCache.get(key);
+  if (!expiresAt) return false;
+  if (expiresAt > Date.now()) return true;
+  negativeLookupCache.delete(key);
+  return false;
+}
+
+function recordLookupOutcome(sourceId: string, target: MatchTarget, status: AddonLookupStatus): void {
+  const key = negativeCacheKey(sourceId, target);
+  if (status === 'hit') {
+    negativeLookupCache.delete(key);
+    return;
+  }
+  if (status === 'miss' || status === 'error') {
+    if (negativeLookupCache.size > 512) negativeLookupCache.clear();
+    negativeLookupCache.set(key, Date.now() + NEGATIVE_CACHE_TTL_MS);
+  }
+}
+
 // ── Opening a stream ───────────────────────────────────────────────────────────
 
 /** A URL the player may open: http(s), and not the doubled origin some backends hand out. */
@@ -556,8 +584,10 @@ export async function addonStreamFor(
   await ensureAddonsLoaded();
   if (!useAddons.getState().playFromAddons || !target.title.trim() || target.isVideo) return null;
   const rawSources = activeAddons().filter((source) => {
+    if (!source.baseUrl?.trim()) return false;
     if (source.id === exclude) return false;
     if (phoneOnlyAddons.has(source.id)) return false;
+    if (isNegativelyCached(source.id, target)) return false;
     if ((probeFailureCooldowns.get(source.id) ?? 0) > Date.now()) return false;
     const snap = clientFor(source).getCircuitSnapshot();
     if (snap.lastError && PHONE_ONLY_RE.test(snap.lastError)) {
@@ -606,6 +636,7 @@ export async function addonStreamFor(
         if (raceController.signal.aborted) return null;
       }
       return matchAndStream(source, target, raceController.signal, (status, detail) => {
+        recordLookupOutcome(source.id, target, status);
         attempts.set(source.id, {
           configId: source.id,
           sourceName: name,

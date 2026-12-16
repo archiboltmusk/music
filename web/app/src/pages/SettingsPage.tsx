@@ -50,6 +50,25 @@ const DESKTOP_DETAIL = desktop?.platform === 'darwin' ? 'Menu bar' : 'System tra
 export default function SettingsPage() {
   const party = useParty();
   const [query, setQuery] = useState('');
+  const [latestTag, setLatestTag] = useState<string | null>(null);
+  const currentVersion = 'v1.10.4';
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('https://api.github.com/repos/archiboltmusk/music/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { tag_name?: string } | null) => {
+        if (!cancelled && data?.tag_name) setLatestTag(data.tag_name);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasUpdate = Boolean(latestTag && latestTag !== currentVersion);
   const q = query.trim().toLowerCase();
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   const accountMatch = match('Accounts') || match('Account & Integrations');
@@ -136,7 +155,7 @@ export default function SettingsPage() {
             <Info size={20} />
             <span className={settingsUi.integrationName}>About Music</span>
             <span className={settingsUi.value}>
-              v1.10.4 · Latest
+              {hasUpdate ? `Update available (${latestTag})` : `${currentVersion} · Latest`}
               <ChevronRight size={16} />
             </span>
           </a>

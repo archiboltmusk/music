@@ -357,6 +357,16 @@ export function UpNext({ sidePanel = false }: { sidePanel?: boolean }) {
             >
               Save Queue as Playlist…
             </MenuItem>
+            <MenuItem
+              disabled={index <= 0}
+              onSelect={() => {
+                close();
+                usePlayer.getState().clearPlayed();
+                toast('Cleared played tracks');
+              }}
+            >
+              Clear Played ({Math.max(0, index)})
+            </MenuItem>
             <MenuSeparator />
             <MenuHeader>Crossfade</MenuHeader>
             {CROSSFADE_CHOICES.map((seconds) => (
