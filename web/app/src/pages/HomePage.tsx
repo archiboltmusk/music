@@ -79,6 +79,34 @@ export default function HomePage() {
     return (
       <>
         <PageHeader title="Home" />
+      {recent.length >= 4 && (
+        <section className="mx-(--body-gutter) mb-6">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {recent.slice(0, 8).map((track, idx) => (
+              <button
+                key={track.videoId}
+                type="button"
+                onClick={() => playList(recent, idx, { source: RECENT_SOURCE })}
+                className="group flex items-center gap-3 overflow-hidden rounded-[12px] border border-white/10 bg-white/[0.05] pr-3 text-left transition-all hover:border-white/20 hover:bg-white/[0.11]"
+              >
+                <img
+                  src={track.thumbnail ?? undefined}
+                  alt={track.title}
+                  className="size-12 shrink-0 object-cover"
+                  loading="lazy"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate type-callout-emphasized text-primary">{track.title}</div>
+                  <div className="truncate type-caption-1 text-secondary">{track.artists.map((a) => a.name).join(', ')}</div>
+                </div>
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-pill-bg text-pill opacity-0 shadow-sm transition-all group-hover:opacity-100 group-hover:scale-105">
+                  <Play size={12} fill="currentColor" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
         <NeedsExtension />
       </>
     );
@@ -88,6 +116,34 @@ export default function HomePage() {
     return (
       <>
         <PageHeader title="Home" />
+      {recent.length >= 4 && (
+        <section className="mx-(--body-gutter) mb-6">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {recent.slice(0, 8).map((track, idx) => (
+              <button
+                key={track.videoId}
+                type="button"
+                onClick={() => playList(recent, idx, { source: RECENT_SOURCE })}
+                className="group flex items-center gap-3 overflow-hidden rounded-[12px] border border-white/10 bg-white/[0.05] pr-3 text-left transition-all hover:border-white/20 hover:bg-white/[0.11]"
+              >
+                <img
+                  src={track.thumbnail ?? undefined}
+                  alt={track.title}
+                  className="size-12 shrink-0 object-cover"
+                  loading="lazy"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate type-callout-emphasized text-primary">{track.title}</div>
+                  <div className="truncate type-caption-1 text-secondary">{track.artists.map((a) => a.name).join(', ')}</div>
+                </div>
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-pill-bg text-pill opacity-0 shadow-sm transition-all group-hover:opacity-100 group-hover:scale-105">
+                  <Play size={12} fill="currentColor" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
         <LoadError error={home.error} onRetry={() => void home.refetch()} />
       </>
     );
@@ -102,6 +158,34 @@ export default function HomePage() {
   return (
     <>
       <PageHeader title="Home" />
+      {recent.length >= 4 && (
+        <section className="mx-(--body-gutter) mb-6">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {recent.slice(0, 8).map((track, idx) => (
+              <button
+                key={track.videoId}
+                type="button"
+                onClick={() => playList(recent, idx, { source: RECENT_SOURCE })}
+                className="group flex items-center gap-3 overflow-hidden rounded-[12px] border border-white/10 bg-white/[0.05] pr-3 text-left transition-all hover:border-white/20 hover:bg-white/[0.11]"
+              >
+                <img
+                  src={track.thumbnail ?? undefined}
+                  alt={track.title}
+                  className="size-12 shrink-0 object-cover"
+                  loading="lazy"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate type-callout-emphasized text-primary">{track.title}</div>
+                  <div className="truncate type-caption-1 text-secondary">{track.artists.map((a) => a.name).join(', ')}</div>
+                </div>
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-pill-bg text-pill opacity-0 shadow-sm transition-all group-hover:opacity-100 group-hover:scale-105">
+                  <Play size={12} fill="currentColor" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {showDailyMixes && mixes.length > 0 && (
         <section className="mx-(--body-gutter) mb-7">
           <h2 className="mb-3 type-title-2-emphasized text-primary">Made for Your Day</h2>
