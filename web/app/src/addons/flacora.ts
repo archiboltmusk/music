@@ -30,9 +30,57 @@ const FLACORA_MIRRORS = [
   'https://hifi.p1nk.io',
 ];
 
+const mirrorCooldownUntil = new Map<string, number>();
+
+async function queryMirror(
+  base: string,
+  query: string,
+  title: string,
+  artist: string,
+  signal?: AbortSignal,
+): Promise<FlacoraMatch | null> {
+  if ((mirrorCooldownUntil.get(base) ?? 0) > Date.now()) return null;
+  try {
+    const searchRes = await fetch(`${base}/search/?s=${query}`, {
+      signal: signal ?? AbortSignal.timeout(3500),
+    });
+    if (!searchRes.ok) {
+      if (searchRes.status === 429 || searchRes.status === 403) {
+        mirrorCooldownUntil.set(base, Date.now() + 60_000);
+      }
+      return null;
+    }
+    const searchData = (await searchRes.json()) as {
+      data?: { items?: Array<{ id: number; title?: string; artist?: { name?: string }; duration?: number }> };
+    };
+    const first = searchData?.data?.items?.[0];
+    if (!first?.id) return null;
+
+    const trackRes = await fetch(`${base}/track/?id=${first.id}&quality=LOSSLESS`, {
+      signal: signal ?? AbortSignal.timeout(3500),
+    });
+    if (!trackRes.ok) return null;
+    const trackData = (await trackRes.json()) as {
+      data?: { OriginalTrackUrl?: string; url?: string };
+    };
+    const url = trackData?.data?.OriginalTrackUrl ?? trackData?.data?.url;
+    if (!url || !url.startsWith('http')) return null;
+
+    return {
+      url,
+      title: first.title ?? title,
+      artist: first.artist?.name ?? artist,
+      durationSec: first.duration ?? 0,
+      quality: 'LOSSLESS',
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Resolves a lossless FLAC stream using Flacora-style public Tidal/Qobuz mirrors
- * (no account required).
+ * Races Flacora-style public Tidal/Qobuz mirrors in parallel with automatic
+ * 60s cooldown on rate-limited mirrors.
  */
 export async function resolveFlacoraLossless(
   title: string,
@@ -41,39 +89,15 @@ export async function resolveFlacoraLossless(
 ): Promise<FlacoraMatch | null> {
   if (!getFlacoraEnabled()) return null;
   const query = encodeURIComponent(`${title} ${artist}`.trim());
-
-  for (const base of FLACORA_MIRRORS) {
-    try {
-      const searchRes = await fetch(`${base}/search/?s=${query}`, {
-        signal: signal ?? AbortSignal.timeout(4000),
-      });
-      if (!searchRes.ok) continue;
-      const searchData = (await searchRes.json()) as {
-        data?: { items?: Array<{ id: number; title?: string; artist?: { name?: string }; duration?: number }> };
-      };
-      const first = searchData?.data?.items?.[0];
-      if (!first?.id) continue;
-
-      const trackRes = await fetch(`${base}/track/?id=${first.id}&quality=LOSSLESS`, {
-        signal: signal ?? AbortSignal.timeout(4000),
-      });
-      if (!trackRes.ok) continue;
-      const trackData = (await trackRes.json()) as {
-        data?: { OriginalTrackUrl?: string; url?: string; manifest?: string };
-      };
-      const url = trackData?.data?.OriginalTrackUrl ?? trackData?.data?.url;
-      if (!url || !url.startsWith('http')) continue;
-
-      return {
-        url,
-        title: first.title ?? title,
-        artist: first.artist?.name ?? artist,
-        durationSec: first.duration ?? 0,
-        quality: 'LOSSLESS',
-      };
-    } catch {
-      // try next mirror
-    }
+  try {
+    return await Promise.any(
+      FLACORA_MIRRORS.map(async (base) => {
+        const match = await queryMirror(base, query, title, artist, signal);
+        if (!match) throw new Error('no match');
+        return match;
+      }),
+    );
+  } catch {
+    return null;
   }
-  return null;
 }
