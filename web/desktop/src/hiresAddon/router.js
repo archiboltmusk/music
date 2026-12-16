@@ -135,13 +135,23 @@ async function crossResolve(id, quality) {
     return null;
 }
 
+function normBase(value) {
+    return norm(String(value || '').replace(/\s+-\s+(?:from|remaster|live|acoustic|version|edit|feat\.?|ft\.?).*$/i, ''));
+}
+
 function pickBestMatch(rows, meta) {
     let best = null;
     let bestScore = 0;
+    const targetExact = norm(meta.title);
+    const targetBase = normBase(meta.title);
     for (const row of rows) {
-        if (norm(row.title) !== norm(meta.title)) continue;
+        const rowExact = norm(row.title);
+        const rowBase = normBase(row.title);
+        const exact = rowExact === targetExact;
+        const fuzzy = !exact && targetBase.length >= 3 && (rowBase === targetBase || rowBase.startsWith(`${targetBase} `) || targetBase.startsWith(`${rowBase} `));
+        if (!exact && !fuzzy) continue;
         if (!artistsOverlap(row.artist, meta.artist)) continue;
-        let score = 60;
+        let score = exact ? 60 : 48;
         if (meta.duration && row.duration) {
             const drift = Math.abs(row.duration - meta.duration);
             if (drift <= 3) score += 40;

@@ -2,6 +2,7 @@ import { AudioLines, Check, Copy, Cpu, FileText, Puzzle, SlidersHorizontal, Volu
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getLastAddonLookupReport } from '@/addons/resolve';
+import { useAddons } from '@/addons/store';
 import { useUpgrades } from '@/addons/upgrade';
 import { config } from '@/config';
 import { desktop } from '@/desktop';
@@ -234,6 +235,8 @@ function AudioPipelineModal() {
   const nightMode = usePlayer((s) => s.nightMode);
   const vocalReduction = usePlayer((s) => s.vocalReduction);
   const bitPerfectMode = usePlayer((s) => s.bitPerfectMode);
+  const directStream = useAddons((s) => s.directSourceStream);
+  const setDirectStream = useAddons((s) => s.setDirectSourceStream);
   const upgrading = useUpgrades((s) => !!nowPlaying && s.upgrading.includes(nowPlaying.videoId));
 
   const [runtime, setRuntime] = useState(() => getAudioPipelineRuntime());
@@ -669,6 +672,13 @@ function AudioPipelineModal() {
                 Tune Headphone EQ
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setDirectStream(!directStream)}
+              className={`cursor-pointer rounded-pill border px-3 py-1 text-[12px] font-medium transition-colors ${directStream ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.15]'}`}
+            >
+              {directStream ? 'Direct FLAC: On' : 'Start in FLAC (Direct)'}
+            </button>
           </div>
         )}
 

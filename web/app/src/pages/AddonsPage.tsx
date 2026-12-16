@@ -228,6 +228,24 @@ export default function AddonsPage() {
                 >
                   Refresh All
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    let disabled = 0;
+                    for (const s of sources) {
+                      if (!s.enabled) continue;
+                      const st = getAddonHitStats(s.id);
+                      if (st && st.hits === 0 && st.misses >= 2) {
+                        addonsEditor.update({ ...s, enabled: false });
+                        disabled += 1;
+                      }
+                    }
+                    toast(disabled > 0 ? `Disabled ${disabled} 0%-hit addon${disabled === 1 ? '' : 's'}` : 'No 0%-hit addons to disable');
+                  }}
+                  className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+                >
+                  Clean 0% Hit
+                </button>
                 <label className="cursor-pointer rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]">
                   Import Pack
                   <input
