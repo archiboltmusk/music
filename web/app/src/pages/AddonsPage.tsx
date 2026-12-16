@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { getP2PSettings, parseMagnetUri, saveP2PSettings, type P2PSettings } from '@/addons/p2pMagnet';
 import {
   CheckCircle2,
   ChevronDown,
@@ -827,25 +828,37 @@ function ExtensionStoreView({
     }
   };
 
+  const [p2p, setP2P] = useState<P2PSettings>(() => getP2PSettings());
+  const updateP2P = (patch: Partial<P2PSettings>) => {
+    setP2P((prev) => {
+      const next = { ...prev, ...patch };
+      saveP2PSettings(next);
+      return next;
+    });
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="rounded-[12px] border border-white/10 bg-white/[0.04] p-3">
-        <div className="mb-2 flex items-center justify-between">
+      <div className="overflow-hidden rounded-[14px] border border-white/10 bg-white/[0.04]">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
           <span className="type-subhead-emphasized text-primary">Built-in Music Sources</span>
           <span className="type-caption-1 text-secondary">Zero-setup resolvers raced automatically</span>
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="divide-y divide-white/[0.06]">
           {[
-            { label: 'JioSaavn (320 kbps AAC)', checked: jiosaavnAudio, onChange: setJioSaavnAudio },
-            { label: 'Gaana (Indian & Regional)', checked: gaanaAudio, onChange: setGaanaAudio },
-            { label: 'SoundCloud (Remixes & Indie)', checked: soundcloudAudio, onChange: setSoundcloudAudio },
-            { label: 'Internet Archive (Live & FLAC)', checked: archiveAudio, onChange: setArchiveAudio },
+            { label: 'JioSaavn', badge: '320 AAC', checked: jiosaavnAudio, onChange: setJioSaavnAudio },
+            { label: 'Gaana', badge: 'Regional', checked: gaanaAudio, onChange: setGaanaAudio },
+            { label: 'SoundCloud', badge: 'Indie & Remixes', checked: soundcloudAudio, onChange: setSoundcloudAudio },
+            { label: 'Internet Archive', badge: 'Live & FLAC', checked: archiveAudio, onChange: setArchiveAudio },
           ].map((item) => (
             <label
               key={item.label}
-              className="flex cursor-pointer items-center justify-between rounded-[8px] border border-white/[0.08] bg-white/[0.03] px-3 py-2"
+              className="flex cursor-pointer items-center justify-between px-4 py-2.5 transition-colors hover:bg-white/[0.03]"
             >
-              <span className="type-footnote text-primary">{item.label}</span>
+              <div className="flex items-center gap-2.5">
+                <span className="type-footnote font-medium text-primary">{item.label}</span>
+                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-secondary">{item.badge}</span>
+              </div>
               <input
                 type="checkbox"
                 checked={item.checked}
@@ -854,6 +867,48 @@ function ExtensionStoreView({
               />
             </label>
           ))}
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-[14px] border border-white/10 bg-white/[0.04]">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
+          <span className="type-subhead-emphasized text-primary">P2P / Torrent Lossless Streaming</span>
+          <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-secondary">Sequential FLAC</span>
+        </div>
+        <div className="divide-y divide-white/[0.06]">
+          <label className="flex cursor-pointer items-center justify-between px-4 py-2.5">
+            <span className="type-footnote text-primary">Enable P2P Magnet Resolver</span>
+            <input
+              type="checkbox"
+              checked={p2p.enabled}
+              onChange={(e) => updateP2P({ enabled: e.target.checked })}
+              className={settingsUi.switch}
+            />
+          </label>
+          <div className="flex items-center justify-between px-4 py-2.5">
+            <span className="type-footnote text-primary">Smart Cache Limit</span>
+            <div className="flex gap-1 rounded-full bg-white/[0.06] p-0.5">
+              {([2, 5, 10] as const).map((gb) => (
+                <button
+                  key={gb}
+                  type="button"
+                  onClick={() => updateP2P({ maxCacheGb: gb })}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${p2p.maxCacheGb === gb ? 'bg-white/[0.16] text-primary' : 'text-secondary hover:text-primary'}`}
+                >
+                  {gb} GB
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-center justify-between px-4 py-2.5">
+            <span className="type-footnote text-primary">Seed While Playing</span>
+            <input
+              type="checkbox"
+              checked={p2p.seedingEnabled}
+              onChange={(e) => updateP2P({ seedingEnabled: e.target.checked })}
+              className={settingsUi.switch}
+            />
+          </label>
         </div>
       </div>
 
@@ -872,7 +927,15 @@ function ExtensionStoreView({
         <button
           type="button"
           disabled={installingUrl || !manifestInput.trim()}
-          onClick={() => void handleQuickInstall()}
+          onClick={() => {
+            const magnet = parseMagnetUri(manifestInput);
+            if (magnet) {
+              toast(`P2P Magnet queued: ${magnet.name} (${magnet.infoHash.slice(0, 8)})`);
+              setManifestInput('');
+              return;
+            }
+            void handleQuickInstall();
+          }}
           className="shrink-0 rounded-pill bg-key-bg px-3.5 py-1.5 type-caption-1 font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {installingUrl ? 'Installing…' : 'Install URL'}
