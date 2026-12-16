@@ -87,27 +87,27 @@ export async function searchAll(query, quality) {
     return { tracks, perSource };
 }
 
-export async function resolveStream(id, quality) {
+export async function resolveStream(id, quality, atmos = 'stereo') {
     const raw = String(id || '');
     const providerId = raw.includes(':') ? raw.split(':')[0] : '';
-    const cacheKey = `final:${raw}:${tierKey(quality)}`;
+    const cacheKey = `final:${raw}:${tierKey(quality)}:${atmos}`;
     const cached = streamCache.get(cacheKey);
     if (cached !== undefined) return cached;
 
     const own = AUDIO_SOURCES.find((p) => p.id === providerId);
     if (own) {
         try {
-            const resolved = await own.resolve(raw, quality);
+            const resolved = await own.resolve(raw, quality, atmos);
             if (resolved) return streamCache.set(cacheKey, resolved);
         } catch {
         }
     }
-    const cross = await crossResolve(raw, quality);
+    const cross = await crossResolve(raw, quality, atmos);
     if (cross) return streamCache.set(cacheKey, cross);
     return null;
 }
 
-async function crossResolve(id, quality) {
+async function crossResolve(id, quality, atmos = 'stereo') {
     const providerId = id.includes(':') ? id.split(':')[0] : '';
     const meta = metaCache.get(id);
     if (!meta || !meta.title) return null;
@@ -127,7 +127,7 @@ async function crossResolve(id, quality) {
         const best = pickBestMatch(hit.value?.tracks || [], meta);
         if (!best) continue;
         try {
-            const resolved = await hit.source.resolve(best.id, quality);
+            const resolved = await hit.source.resolve(best.id, quality, atmos);
             if (resolved) return resolved;
         } catch {
         }

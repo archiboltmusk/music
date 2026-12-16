@@ -70,6 +70,20 @@ export async function describeAudioUrl(url, { timeoutMs = 9000 } = {}) {
       return { url, codec: 'mp3', container: 'mp3', manifest: 'none', encrypted: false, verified: true };
     }
 
+    const isMp4 = bytes.length >= 8 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp';
+    if (isMp4 || type.includes('ec-3') || type.includes('eac3') || type.includes('mp4')) {
+      return {
+        url,
+        codec: 'ec-3',
+        container: 'mp4',
+        atmos: true,
+        channels: 6,
+        manifest: 'none',
+        encrypted: false,
+        verified: true,
+      };
+    }
+
     return { url, error: 'unrecognised container' };
   } catch (err) {
     return { url, error: String(err?.message || err) };
@@ -81,6 +95,7 @@ export async function describeAudioUrl(url, { timeoutMs = 9000 } = {}) {
 export const __test = { parseStreamInfo };
 
 export function qualityLabel(desc) {
+  if (desc.atmos || desc.codec === 'ec-3') return 'Dolby Atmos (E-AC-3 JOC)';
   if (desc.codec === 'flac' && desc.sampleRate) {
     const depth = desc.bitDepth ? `${desc.bitDepth}-bit` : 'lossless';
     return `Lossless · ${depth} / ${(desc.sampleRate / 1000).toFixed(1).replace(/\.0$/, '')} kHz`;

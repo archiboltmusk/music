@@ -58,7 +58,8 @@ export async function startLocalHiresAddonServer(): Promise<number> {
       if (url.pathname.startsWith('/stream/')) {
         const id = decodeURIComponent(url.pathname.slice('/stream/'.length));
         const quality = url.searchParams.get('quality') ?? 'LOSSLESS';
-        const resolved = await resolveStream(id, quality);
+        const atmos = url.searchParams.get('atmos') ?? 'auto';
+        const resolved = await resolveStream(id, quality, atmos);
         if (!resolved) return sendJson(res, 404, { error: 'Not found' });
         return sendJson(res, 200, resolved);
       }
