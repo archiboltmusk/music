@@ -246,8 +246,17 @@ function preferred(matches: AddonTrack[], target: MatchTarget, sameLengthSec: nu
   const sameLength = matches.filter((m) => withinSeconds(candidate(m), target, sameLengthSec));
   const eligible = sameLength.length ? sameLength : matches;
   const targetIsrc = target.isrc?.trim().toUpperCase() || null;
+  const preferAtmos = config.desktop && useAddons.getState().preferDolbyAtmos;
   const rank = (m: AddonTrack) => {
-    const base = m.isDolbyAtmos ? -1 : qualityTier(`${m.audioQuality} ${m.format}`) !== 'LOSSLESS' ? 0 : m.isHiRes ? 2 : 1;
+    const base = m.isDolbyAtmos
+      ? preferAtmos
+        ? 3
+        : -1
+      : qualityTier(`${m.audioQuality} ${m.format}`) !== 'LOSSLESS'
+        ? 0
+        : m.isHiRes
+          ? 2
+          : 1;
     const isrcBoost = targetIsrc && m.isrc && m.isrc === targetIsrc ? 10 : 0;
     return base + isrcBoost;
   };

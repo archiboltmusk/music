@@ -70,6 +70,8 @@ export default function AddonsPage() {
   const setDirectSourceStream = useAddons((s) => s.setDirectSourceStream);
   const lengthSlackSec = useAddons((s) => s.lengthSlackSec);
   const setLengthSlackSec = useAddons((s) => s.setLengthSlackSec);
+  const preferDolbyAtmos = useAddons((s) => s.preferDolbyAtmos);
+  const setPreferDolbyAtmos = useAddons((s) => s.setPreferDolbyAtmos);
   const inParty = useParty((s) => !!s.code);
 
   const repos = useAddonRegistry((s) => s.repos);
@@ -146,6 +148,12 @@ export default function AddonsPage() {
                 checked={directSourceStream && !inParty}
                 onChange={setDirectSourceStream}
                 disabled={inParty}
+              />
+              <Toggle
+                label="Prefer Dolby Atmos"
+                detail="Decode and play E-AC-3 JOC Dolby Atmos tracks on macOS desktop via native CoreAudio/FFmpeg when an addon offers them."
+                checked={preferDolbyAtmos}
+                onChange={setPreferDolbyAtmos}
               />
               <div className={settingsUi.integrationPlain}>
                 <span className={settingsUi.integrationName}>Track Length Tolerance</span>

@@ -92,7 +92,7 @@ export const statesNothingLossy = (f: StreamFormat) => isLossless(f) === null &&
  * desktop FFmpeg transcoding is unavailable (ModuleSource.unplayable).
  */
 export function unplayable(f: StreamFormat, allowDesktopTranscode = false): string | null {
-  if (isDolbyAtmos(f)) return 'this computer can’t decode Dolby Atmos';
+  if (isDolbyAtmos(f) && !allowDesktopTranscode) return 'this computer can’t decode Dolby Atmos';
   if (f.codec === 'alac' && !allowDesktopTranscode) return 'this computer can’t decode ALAC';
   return null;
 }

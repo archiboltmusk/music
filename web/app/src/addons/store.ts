@@ -50,9 +50,12 @@ interface AddonsState {
   directSourceStream: boolean;
   /** The phone's "Track length tolerance": how far a substitute's runtime may sit from the recording's. */
   lengthSlackSec: number;
+  /** Prefer Dolby Atmos (E-AC-3 JOC) streams on desktop when an addon offers them. */
+  preferDolbyAtmos: boolean;
   setPlayFromAddons: (on: boolean) => void;
   setDirectSourceStream: (on: boolean) => void;
   setLengthSlackSec: (sec: number) => void;
+  setPreferDolbyAtmos: (on: boolean) => void;
 }
 
 /** The phone's bounds and default (AppSettings.*_UPGRADE_LENGTH_SLACK_SECONDS). */
@@ -60,18 +63,19 @@ export const MIN_LENGTH_SLACK_SEC = 0;
 export const MAX_LENGTH_SLACK_SEC = 10;
 export const DEFAULT_LENGTH_SLACK_SEC = 5;
 
-type Settings = Pick<AddonsState, 'playFromAddons' | 'directSourceStream' | 'lengthSlackSec'>;
+type Settings = Pick<AddonsState, 'playFromAddons' | 'directSourceStream' | 'lengthSlackSec' | 'preferDolbyAtmos'>;
 
 const clampSlack = (sec: number) => Math.min(MAX_LENGTH_SLACK_SEC, Math.max(MIN_LENGTH_SLACK_SEC, Math.round(sec)));
 
 function loadSettings(): Settings {
-  const defaults: Settings = { playFromAddons: true, directSourceStream: false, lengthSlackSec: DEFAULT_LENGTH_SLACK_SEC };
+  const defaults: Settings = { playFromAddons: true, directSourceStream: false, lengthSlackSec: DEFAULT_LENGTH_SLACK_SEC, preferDolbyAtmos: false };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
     return {
       playFromAddons: saved.playFromAddons ?? defaults.playFromAddons,
       directSourceStream: saved.directSourceStream ?? defaults.directSourceStream,
       lengthSlackSec: typeof saved.lengthSlackSec === 'number' ? clampSlack(saved.lengthSlackSec) : defaults.lengthSlackSec,
+      preferDolbyAtmos: saved.preferDolbyAtmos ?? defaults.preferDolbyAtmos,
     };
   } catch {
     return defaults;
@@ -81,8 +85,8 @@ function loadSettings(): Settings {
 export const useAddons = create<AddonsState>()((set, get) => {
   const save = (patch: Partial<Settings>) => {
     set(patch);
-    const { playFromAddons, directSourceStream, lengthSlackSec } = get();
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ playFromAddons, directSourceStream, lengthSlackSec }));
+    const { playFromAddons, directSourceStream, lengthSlackSec, preferDolbyAtmos } = get();
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ playFromAddons, directSourceStream, lengthSlackSec, preferDolbyAtmos }));
   };
   return {
     loaded: !config.desktop,
@@ -91,6 +95,7 @@ export const useAddons = create<AddonsState>()((set, get) => {
     setPlayFromAddons: (playFromAddons) => save({ playFromAddons }),
     setDirectSourceStream: (directSourceStream) => save({ directSourceStream }),
     setLengthSlackSec: (sec) => save({ lengthSlackSec: clampSlack(sec) }),
+    setPreferDolbyAtmos: (preferDolbyAtmos) => save({ preferDolbyAtmos }),
   };
 });
 

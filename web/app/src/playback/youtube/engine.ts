@@ -1073,7 +1073,7 @@ export class YouTubeEngine {
     const needsDesktopTranscode =
       !isManifest &&
       config.desktop &&
-      ['alac', 'dsf', 'dff', 'ape', 'wv'].includes(resolved.format.codec ?? '');
+      ['alac', 'dsf', 'dff', 'ape', 'wv', 'eac3-joc', 'ec3-joc', 'dolby-atmos'].includes(resolved.format.codec ?? '');
     const loadDirectAudio = async (srcUrl: string) => {
       await timed(`${resolved.sourceName} load`, key, async () => {
         this.audio.src = srcUrl;

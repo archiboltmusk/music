@@ -94,6 +94,7 @@ describe('formats', () => {
 
   it('refuses what Chromium can’t decode unless desktop transcoding is available', () => {
     expect(unplayable({ codec: 'eac3-joc', kbps: null, sampleRateHz: null, bitDepth: null })).not.toBeNull();
+    expect(unplayable({ codec: 'eac3-joc', kbps: null, sampleRateHz: null, bitDepth: null }, true)).toBeNull();
     expect(unplayable({ codec: 'alac', kbps: null, sampleRateHz: null, bitDepth: null })).not.toBeNull();
     expect(unplayable({ codec: 'alac', kbps: null, sampleRateHz: null, bitDepth: null }, true)).toBeNull();
   });

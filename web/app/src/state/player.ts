@@ -2958,12 +2958,13 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
     }
     const isWired = !isWirelessAppleOrBluetooth(hwStatus);
     const isHiRes = (track.stream.sampleRateHz ?? 0) >= 48_000 || (track.stream.bitDepth ?? 0) >= 24;
+    const isAtmos = /eac3|ec3|atmos/i.test(track.stream.codec ?? '');
     if (
-      claimedLossless &&
+      (claimedLossless || isAtmos) &&
       track.stream.mode === 'addon' &&
       track.stream.nativeUrl &&
       hasAudioCapability() &&
-      (!usePlayer.getState().automix || (isWired && isHiRes))
+      (!usePlayer.getState().automix || isAtmos || (isWired && isHiRes))
     ) {
       void playNativeTrack(track.stream.nativeUrl, {
         sampleRateHz: track.stream.sampleRateHz ?? undefined,
