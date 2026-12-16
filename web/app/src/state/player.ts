@@ -519,6 +519,7 @@ function ensureNativePlaybackListener(): void {
       const remaining = (usePlayer.getState().nowPlaying?.durationSec ?? 0) - nativePositionSec;
       if (nativePlaying && remaining > 0) {
         maybePrefetchNextLossless(remaining);
+        ensureAutoplay();
       }
     } else if (ev.event === 'audio.playbackEnded') {
       nativePlaybackActive = false;
@@ -3014,7 +3015,7 @@ function bindElement(deck: Deck, n: number) {
   };
   element.addEventListener('playing', () => set('playing'));
   element.addEventListener('pause', () => {
-    if (!element.ended) set('paused');
+    if (!element.ended && !nativePlaybackActive) set('paused');
   });
   element.addEventListener('waiting', () => set('buffering'));
   element.addEventListener('ended', () => {
