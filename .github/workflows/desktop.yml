@@ -91,10 +91,10 @@ jobs:
           echo "Desktop version $version"
 
       - name: Typecheck
-        run: pnpm --filter @bitchord/desktop typecheck
+        run: pnpm --filter @music/desktop typecheck
 
       - name: Build the site and the app
-        run: pnpm --filter @bitchord/desktop build:app
+        run: pnpm --filter @music/desktop build:app
         env:
           VITE_PARTY_SERVER_URL: ${{ secrets.VITE_PARTY_SERVER_URL || vars.VITE_PARTY_SERVER_URL || 'https://party.example.com' }}
           BITCHORD_ADDON_AUTH_URL: ${{ secrets.BITCHORD_ADDON_AUTH_URL }}
