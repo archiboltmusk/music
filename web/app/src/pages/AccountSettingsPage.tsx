@@ -156,7 +156,7 @@ export default function AccountSettingsPage() {
 function StatusBadge({ label, ok }: { label: string; ok: boolean }) {
   return (
     <span
-      className={`rounded-full px-2 py-0.5 type-caption-2 font-medium ${
+      className={`rounded-pill px-2.5 py-0.5 type-caption-2 font-medium ${
         ok ? 'bg-emerald-500/15 text-emerald-400' : 'bg-white/10 text-secondary'
       }`}
     >
@@ -255,7 +255,7 @@ function ScrobblingControls() {
         checked={listenbrainzEnabled}
         onChange={setListenbrainzEnabled}
       />
-      {(listenbrainzEnabled || !listenbrainzToken) && (
+      {listenbrainzEnabled && (
         <div className="border-t border-divider/60 px-4 py-3 flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -266,7 +266,7 @@ function ScrobblingControls() {
               type="button"
               disabled={testingLb}
               onClick={() => void runTestListenBrainz()}
-              className="rounded-full bg-quaternary px-3 py-1 type-caption-1 text-primary hover:bg-quinary disabled:opacity-50"
+              className="cursor-pointer rounded-[8px] bg-quaternary px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.14] disabled:opacity-50"
             >
               {testingLb ? 'Testing…' : 'Test Connection'}
             </button>
@@ -277,14 +277,14 @@ function ScrobblingControls() {
               value={listenbrainzToken}
               onChange={(e) => setListenbrainzToken(e.target.value)}
               placeholder="Paste ListenBrainz User Token"
-              className="rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+              className={settingsUi.inputWide}
             />
             <input
               type="text"
               value={listenbrainzUsername}
               onChange={(e) => setListenbrainzUsername(e.target.value)}
               placeholder="ListenBrainz Username (for stats & recs)"
-              className="rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+              className={settingsUi.inputWide}
             />
           </div>
           <input
@@ -292,7 +292,7 @@ function ScrobblingControls() {
             value={listenbrainzEndpoint}
             onChange={(e) => setListenbrainzEndpoint(e.target.value)}
             placeholder="Custom Server URL (optional — e.g. Maloja / ListenBrainz proxy)"
-            className="w-full rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+            className={settingsUi.inputWide}
           />
         </div>
       )}
@@ -308,7 +308,7 @@ function ScrobblingControls() {
         checked={lastfmEnabled}
         onChange={setLastfmEnabled}
       />
-      {(lastfmEnabled || !lastfmSessionKey) && (
+      {lastfmEnabled && (
         <div className="border-t border-divider/60 px-4 py-3 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <StatusBadge
@@ -320,7 +320,7 @@ function ScrobblingControls() {
                 <button
                   type="button"
                   onClick={openLastfmWebAuth}
-                  className="rounded-full bg-quaternary px-3 py-1 type-caption-1 text-primary hover:bg-quinary"
+                  className="cursor-pointer rounded-[8px] bg-quaternary px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.14]"
                 >
                   Sign in via Web
                 </button>
@@ -329,7 +329,7 @@ function ScrobblingControls() {
                 type="button"
                 disabled={testingLfm}
                 onClick={() => void runTestLastfm()}
-                className="rounded-full bg-quaternary px-3 py-1 type-caption-1 text-primary hover:bg-quinary disabled:opacity-50"
+                className="cursor-pointer rounded-[8px] bg-quaternary px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.14] disabled:opacity-50"
               >
                 {testingLfm ? 'Testing…' : 'Test Connection'}
               </button>
@@ -341,14 +341,14 @@ function ScrobblingControls() {
               value={lastfmApiKey}
               onChange={(e) => setLastfmCredentials({ lastfmApiKey: e.target.value.trim() })}
               placeholder="Last.fm API Key"
-              className="rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+              className={settingsUi.inputWide}
             />
             <input
               type="password"
               value={lastfmApiSecret}
               onChange={(e) => setLastfmCredentials({ lastfmApiSecret: e.target.value.trim() })}
               placeholder="Last.fm API Secret"
-              className="rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+              className={settingsUi.inputWide}
             />
           </div>
           {!lastfmSessionKey ? (
@@ -358,20 +358,20 @@ function ScrobblingControls() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Last.fm Username"
-                className="min-w-[140px] flex-1 rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+                className={`min-w-[140px] ${settingsUi.inputWide}`}
               />
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Password"
-                className="min-w-[140px] flex-1 rounded-lg border border-divider bg-surface-2 px-3 py-1.5 type-footnote text-primary outline-none focus:border-key"
+                className={`min-w-[140px] ${settingsUi.inputWide}`}
               />
               <button
                 type="button"
                 disabled={signingIn}
                 onClick={() => void connectLastfm()}
-                className="rounded-full bg-key px-3.5 py-1.5 type-footnote font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                className="cursor-pointer rounded-[8px] bg-key px-3.5 py-1.5 type-footnote font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {signingIn ? 'Connecting…' : 'Connect'}
               </button>
