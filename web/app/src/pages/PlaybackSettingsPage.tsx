@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, AudioWaveform, CloudRain, Disc3, FastForward, Gauge, Globe, Headphones, ListMusic, Lock, Moon, Sliders, Speaker, Timer, Upload, Volume2, Zap } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
+import { getBridge } from '@/extension/bridge';
 import { useExtension } from '@/extension/useExtension';
-import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, pauseForSleep, resetDeviceProfile, usePlayer } from '@/state/player';
+import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, pauseForSleep, refreshHardwareAudioStatus, resetDeviceProfile, usePlayer } from '@/state/player';
 import { AUTOMIX_BLEND_OPTIONS } from '@/playback/automix/choices';
 import type { AutomixOutroMode } from '@/playback/automix/analysis/outroClassifier';
 import { AMBIENCE_SOUNDS, formatFocusCountdown, POMODORO_PRESETS, useFocusAmbience, type AmbienceSoundId } from '@/playback/ambience';
@@ -91,14 +92,22 @@ export default function PlaybackSettingsPage() {
   ]);
 
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
     let cancelled = false;
     const refreshDevices = async () => {
+      const hw = await refreshHardwareAudioStatus().catch(() => null);
+      if (cancelled) return;
+      setProfileRevision((r) => r + 1);
+      const hwName = hw?.supported && hw.deviceName ? hw.deviceName : getActiveDeviceProfileInfo().deviceName;
+      const defaultLabel = hwName ? `System Default (${hwName})` : 'System Default';
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+        setOutputDevices([{ value: 'default', label: defaultLabel }]);
+        return;
+      }
       try {
         const list = await navigator.mediaDevices.enumerateDevices();
         if (cancelled) return;
         const outputs = list.filter((d) => d.kind === 'audiooutput');
-        const options: Array<{ value: string; label: string }> = [{ value: 'default', label: 'System Default' }];
+        const options: Array<{ value: string; label: string }> = [{ value: 'default', label: defaultLabel }];
         const seen = new Set<string>(['default']);
         outputs.forEach((d, idx) => {
           if (!d.deviceId || seen.has(d.deviceId)) return;
@@ -108,14 +117,20 @@ export default function PlaybackSettingsPage() {
         });
         setOutputDevices(options);
       } catch {
-        // Permission or unsupported browser: keep System Default.
+        setOutputDevices([{ value: 'default', label: defaultLabel }]);
       }
     };
     void refreshDevices();
-    navigator.mediaDevices.addEventListener?.('devicechange', refreshDevices);
+    navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    const unsubBridge = getBridge()?.subscribe((ev) => {
+      if (ev.event === 'audio.deviceChanged') {
+        void refreshDevices();
+      }
+    });
     return () => {
       cancelled = true;
-      navigator.mediaDevices.removeEventListener?.('devicechange', refreshDevices);
+      navigator.mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
+      unsubBridge?.();
     };
   }, []);
 
