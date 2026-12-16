@@ -5,6 +5,7 @@ import { FileStorage } from './storage';
 import { configSet } from './configStore';
 import { listNativeAudioDevices, setDefaultNativeAudioDevice } from './nativeAudio';
 import { isLyricsOverlayVisible, toggleLyricsOverlay } from './lyricsOverlay';
+import { toggleTrayPopover, updateTrayPopover } from './trayPopover';
 import {
   normalizeThumbarState,
   sameThumbarState,
@@ -230,10 +231,51 @@ function syncMacDockMenu(getWindow: () => BrowserWindow | null): void {
 function buildTray(getWindow: () => BrowserWindow | null, create: () => void): Tray {
   const icon = new Tray(trayImage());
   icon.setToolTip('Music');
-  icon.setContextMenu(buildTrayMenu(getWindow, create));
-  // Windows and most Linux trays: a click brings the window back. (macOS opens the menu.)
-  icon.on('click', () => showWindow(getWindow(), create));
+  if (process.platform === 'darwin') {
+    icon.on('click', () => {
+      void refreshTrayOutputDevices(getWindow);
+      toggleTrayPopover(icon.getBounds(), {
+        onPlaybackAction: (action) => sendPlaybackAction(getWindow, action),
+        onToggleAutomix: () => sendDeepLinkAction(getWindow, { type: 'toggleAutomix' }),
+        onToggleLyricsOverlay: () => {
+          toggleLyricsOverlay();
+          pushPopoverState();
+          syncMacDockMenu(getWindow);
+        },
+        onSelectDevice: (deviceId) => {
+          void setDefaultNativeAudioDevice(deviceId).then((status) => {
+            richMeta = {
+              ...richMeta,
+              outputDevice: status.deviceName,
+              sampleRateHz: status.nominalSampleRateHz || null,
+            };
+            void refreshTrayOutputDevices(getWindow);
+            sendDeepLinkAction(getWindow, { type: 'refreshAudioDevice' });
+          });
+        },
+        onShowWindow: () => showWindow(getWindow(), create),
+        onQuit: () => app.quit(),
+      });
+    });
+    icon.on('right-click', () => {
+      void refreshTrayOutputDevices(getWindow);
+      icon.popUpContextMenu(buildTrayMenu(getWindow, create));
+    });
+  } else {
+    icon.setContextMenu(buildTrayMenu(getWindow, create));
+    icon.on('click', () => showWindow(getWindow(), create));
+  }
   return icon;
+}
+
+function pushPopoverState(): void {
+  if (process.platform !== 'darwin') return;
+  updateTrayPopover({
+    playback: playbackState,
+    meta: richMeta,
+    devices: cachedOutputDevices,
+    lyricsOverlayVisible: isLyricsOverlayVisible(),
+  });
 }
 
 function syncTray(getWindow: () => BrowserWindow | null, create: () => void): void {
@@ -262,9 +304,10 @@ async function refreshTrayOutputDevices(getWindow: () => BrowserWindow | null): 
   const devices = await listNativeAudioDevices();
   if (!devices.length) return;
   cachedOutputDevices = devices;
-  if (tray && activeCreateWindow) {
+  if (tray && activeCreateWindow && process.platform !== 'darwin') {
     tray.setContextMenu(buildTrayMenu(getWindow, activeCreateWindow));
   }
+  pushPopoverState();
   syncMacDockMenu(getWindow);
 }
 
@@ -289,8 +332,11 @@ export function updateTrayPlayback(raw: unknown, meta?: TrayRichMetadata): void 
           ? `${trackLabel}${formatSuffix} (Paused)`
           : 'Music',
     );
-    tray.setContextMenu(buildTrayMenu(activeGetWindow, activeCreateWindow));
+    if (process.platform !== 'darwin') {
+      tray.setContextMenu(buildTrayMenu(activeGetWindow, activeCreateWindow));
+    }
   }
+  pushPopoverState();
   if (activeGetWindow) syncMacDockMenu(activeGetWindow);
 }
 
@@ -308,10 +354,6 @@ export async function setUpTray(
   syncTray(getWindow, create);
   syncMacDockMenu(getWindow);
   void refreshTrayOutputDevices(getWindow);
-  if (tray) {
-    tray.on('click', () => void refreshTrayOutputDevices(getWindow));
-    tray.on('right-click', () => void refreshTrayOutputDevices(getWindow));
-  }
   return async (change) => {
     current = { ...current, ...(typeof change.closeToTray === 'boolean' && { closeToTray: change.closeToTray }) };
     await settingsStore().set({ settings: current });

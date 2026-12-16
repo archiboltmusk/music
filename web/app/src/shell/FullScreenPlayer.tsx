@@ -1081,7 +1081,7 @@ export function FullScreenPlayer() {
             <div ref={artFlyRef} className="origin-center">
               {/* Shrinks a touch while paused, as Apple's does. All videos render inside the square artwork container. */}
               <div
-                className={`relative aspect-square w-(--art) overflow-hidden rounded-[10px] shadow-[0_8px_32px_#00000040] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none${
+                className={`relative aspect-square w-(--art) overflow-hidden rounded-[12px] ring-1 ring-inset ring-white/15 shadow-[0_14px_40px_#00000055] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none${
                   video ? ' bg-black' : ''
                 }${playing ? '' : ' scale-92'}`}
               >
