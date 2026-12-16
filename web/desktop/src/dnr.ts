@@ -207,6 +207,13 @@ export function installEngine(session: Session, options: EngineOptions): void {
     for (const rule of rules) apply(headers as Record<string, string | string[]>, rule.action.responseHeaders ?? [], touched);
     for (const [key, value] of Object.entries(headers)) if (typeof value === 'string') headers[key] = [value];
     options.extraResponseHeaders?.(request, headers);
+    if (details.resourceType === 'media' || /\.(flac|m4a|mp3|ogg|opus|wav)(\?|$)/i.test(details.url)) {
+      const hasAcao = Object.keys(headers).some((k) => k.toLowerCase() === 'access-control-allow-origin');
+      if (!hasAcao) {
+        headers['Access-Control-Allow-Origin'] = ['*'];
+        headers['Access-Control-Expose-Headers'] = ['Content-Length, Content-Range, Accept-Ranges'];
+      }
+    }
     callback({ responseHeaders: headers });
   });
 
