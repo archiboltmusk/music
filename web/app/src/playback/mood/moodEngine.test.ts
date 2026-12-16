@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@/data/music/types';
 import {
   buildMoodRankedAutoplay,
@@ -248,6 +248,9 @@ describe('moodEngine', () => {
   });
 
   it('shapes upcoming energy trajectory with energyArc and attaches transparent reason badges', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T18:00:00'));
+    try {
     const seed = makeTrack('arc_seed', 'Steady Pulse', 'Anchor', 200);
     recordTrackFingerprint({
       videoId: 'arc_seed',
@@ -320,6 +323,9 @@ describe('moodEngine', () => {
     const windCalmIdx = windDownOut.findIndex((r) => r.track.videoId === 'calm1');
     expect(buildPeakIdx).toBeGreaterThanOrEqual(0);
     expect(windCalmIdx).toBeLessThan(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('parses play counts and surfaces underrated gems in gemHunter mode', () => {

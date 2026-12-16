@@ -27,6 +27,7 @@ import { resolveMotionPlacement } from '@/data/apple/motion';
 import { useAppleSettings } from '@/data/apple/motionArt';
 import { useArtistSignature, usePreparedSignatureSrc, type ArtistSignature } from '@/data/artistSignature';
 import { metered, useReducedMotion } from '@/data/spotify/canvas';
+import { fetchArtistEvents } from '@/data/music/events';
 import { albumQuery, playlistQuery, useArtist, useYouTubeReady } from '@/data/music/queries';
 import type { BrowseLink, MusicItem, Shelf, Track } from '@/data/music/types';
 import type { QueueSource } from '@/playback/queue/timeline';
@@ -788,6 +789,11 @@ function ConcertsSection({ artistName, onOpenSupport }: { artistName: string; on
 
   const queryWithCity = encodeURIComponent(`${artistName} ${city}`);
   const artistQuery = encodeURIComponent(artistName);
+  const { data: mbEvents = [] } = useQuery({
+    queryKey: ['artist-events', artistName],
+    queryFn: () => fetchArtistEvents(artistName),
+    staleTime: 1000 * 60 * 30,
+  });
 
   return (
     <section
@@ -817,6 +823,19 @@ function ConcertsSection({ artistName, onOpenSupport }: { artistName: string; on
         </label>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
+        {mbEvents.map((ev) => (
+          <a
+            key={ev.id}
+            href={ev.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-pill border border-key/30 bg-key/10 px-3 py-1.5 type-callout-emphasized text-primary hover:bg-key/20"
+            title={ev.venue ? `${ev.name} @ ${ev.venue}` : ev.name}
+          >
+            <span>{ev.name}{ev.date ? ` · ${ev.date}` : ''}</span>
+            <ExternalLink size={12} />
+          </a>
+        ))}
         {CONCERT_SOURCES.map((src) => {
           const q = src.host === 'www.district.in' || src.host === 'in.bookmyshow.com' ? queryWithCity : artistQuery;
           const url = `https://${src.host}${src.path}${q}`;

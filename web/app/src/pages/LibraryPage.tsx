@@ -1,4 +1,4 @@
-import { Moon, Play, RotateCcw, Sparkles, Wand2 } from 'lucide-react';
+import { Moon, Play, RotateCcw, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -7,6 +7,7 @@ import { playList } from '@/components/music/play';
 import { EmptyState, LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
 import { isLibrarySection, LIBRARY_SECTIONS } from '@/data/music/library';
+import { parsePlaylistImport } from '@/data/music/playlistExport';
 import { useLibrary, useSignedIn, useYouTubeReady } from '@/data/music/queries';
 import type { Track } from '@/data/music/types';
 import { useYtAuth } from '@/extension/useYtAuth';
@@ -65,6 +66,7 @@ export default function LibraryPage() {
   return (
     <>
       <PageHeader title={title} />
+      {section === 'playlists' && <ImportPlaylistBar />}
       {section === 'playlists' && <SmartMixesStrip />}
       {!grid.length && !tracks.length && <EmptyState title="Nothing here yet" />}
       {grid.length > 0 && (
@@ -103,6 +105,60 @@ export default function LibraryPage() {
 }
 
 const PLAYGROUND_MOODS = ['Late Night Study', 'High Energy Workout', 'Acoustic & Chill', 'Throwback Hits'] as const;
+
+function ImportPlaylistBar() {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <div className="mb-4 flex items-center justify-between gap-3 rounded-[14px] border border-white/10 bg-white/[0.03] px-4 py-2.5">
+      <div>
+        <p className="type-subhead-emphasized text-primary">Portable Playlist Import</p>
+        <p className="type-caption-1 text-secondary">Import `.m3u8`, `.json`, or Spotify `.csv` playlists directly.</p>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".m3u8,.m3u,.json,.csv"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          void file.text().then((txt) => {
+            const parsed = parsePlaylistImport(txt);
+            const playable: Track[] = parsed.items
+              .filter((item): item is { title: string; artist: string; videoId: string } => Boolean(item.videoId))
+              .map((item, idx) => ({
+                videoId: item.videoId,
+                title: item.title,
+                artists: item.artist ? [{ name: item.artist, id: null }] : [],
+                album: null,
+                durationSec: null,
+                explicit: false,
+                thumbnail: null,
+                index: idx,
+                plays: null,
+              }));
+            if (!playable.length) {
+              toast(`Found ${parsed.items.length} tracks (video IDs required for instant playback)`);
+              return;
+            }
+            const label = parsed.title || file.name.replace(/\.[^.]+$/, '');
+            playList(playable, 0, { source: { title: label, type: 'playlist', id: `import:${label}` } });
+            toast(`Playing ${playable.length} imported tracks from “${label}”`);
+          });
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3 type-callout-emphasized text-primary hover:bg-white/[0.12]"
+      >
+        <Upload size={14} />
+        <span>Import</span>
+      </button>
+    </div>
+  );
+}
 
 function SmartMixesStrip() {
   const initialized = useListeningStats((s) => s.initialized);

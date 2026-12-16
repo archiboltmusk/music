@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AudioLines, AudioWaveform, CloudRain, Disc3, FastForward, Gauge, Globe, Headphones, ListMusic, Lock, Moon, Sliders, Speaker, Timer, Volume2, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AudioLines, AudioWaveform, CloudRain, Disc3, FastForward, Gauge, Globe, Headphones, ListMusic, Lock, Moon, Sliders, Speaker, Timer, Upload, Volume2, Zap } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { useExtension } from '@/extension/useExtension';
 import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, pauseForSleep, resetDeviceProfile, usePlayer } from '@/state/player';
@@ -7,6 +7,7 @@ import { AUTOMIX_BLEND_OPTIONS } from '@/playback/automix/choices';
 import type { AutomixOutroMode } from '@/playback/automix/analysis/outroClassifier';
 import { AMBIENCE_SOUNDS, formatFocusCountdown, POMODORO_PRESETS, useFocusAmbience, type AmbienceSoundId } from '@/playback/ambience';
 import { EQ_BAND_FREQUENCIES, EQ_PRESETS, type EqPresetId } from '@/playback/dsp/audioDsp';
+import { parseAutoEqText } from '@/playback/dsp/autoeqImport';
 import { isInvidiousFallbackEnabled, setInvidiousFallbackEnabled } from '@/playback/youtube/resolver';
 import { toast } from '@/state/toast';
 import { useTurnOnAutomix } from '@/shell/AutomixWarning';
@@ -66,6 +67,7 @@ export default function PlaybackSettingsPage() {
   const ext = useExtension();
   const hasAudioHardware = ext.state === 'present' && ext.extension.info.capabilities.includes('audio');
   const automixWarning = useTurnOnAutomix();
+  const autoEqInputRef = useRef<HTMLInputElement>(null);
   const [invidiousFallback, setInvidiousFallback] = useState(() => isInvidiousFallbackEnabled());
   const [profileRevision, setProfileRevision] = useState(0);
   void profileRevision;
@@ -333,13 +335,43 @@ export default function PlaybackSettingsPage() {
               <div className="border-t border-divider/60 px-4 py-3.5">
                 <div className="mb-2.5 flex items-center justify-between">
                   <span className="type-footnote text-secondary">Bands (-12 dB to +12 dB)</span>
-                  <button
-                    type="button"
-                    className="type-footnote text-key hover:underline"
-                    onClick={() => setEqPreset('flat')}
-                  >
-                    Reset Flat
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <input
+                      ref={autoEqInputRef}
+                      type="file"
+                      accept=".txt,text/plain"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        void file.text().then((txt) => {
+                          const bands = parseAutoEqText(txt);
+                          if (!bands) {
+                            toast('Could not parse AutoEQ .txt file');
+                            return;
+                          }
+                          bands.forEach((db, idx) => setEqBand(idx, db));
+                          toast(`Imported AutoEQ curve from ${file.name}`);
+                        });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 type-footnote text-secondary hover:text-primary"
+                      onClick={() => autoEqInputRef.current?.click()}
+                    >
+                      <Upload size={12} />
+                      <span>Import AutoEQ (.txt)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="type-footnote text-key hover:underline"
+                      onClick={() => setEqPreset('flat')}
+                    >
+                      Reset Flat
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-5 gap-x-3 gap-y-3 sm:grid-cols-10">
                   {EQ_BAND_FREQUENCIES.map((freq, idx) => {

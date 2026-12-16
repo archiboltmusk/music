@@ -1,10 +1,12 @@
-import { Download, FileDown, Search, X } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { Download, FileDown, ImagePlus, RotateCcw, Search, X } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { DetailHeader } from '@/components/music/DetailHeader';
 import { OfflineSyncButton } from '@/components/music/OfflineSyncButton';
+import { resizeImageToDataUrl, useCustomCovers } from '@/data/music/customCovers';
 import { downloadPlaylistM3u8 } from '@/data/music/playlistExport';
 import { downloadTracksBatch } from '@/playback/download';
+import { toast } from '@/state/toast';
 import { playList, shuffleList } from '@/components/music/play';
 import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
@@ -19,7 +21,15 @@ export default function PlaylistPage() {
   const id = decodeURIComponent(useParams().id ?? '');
   const { missing } = useYouTubeReady();
   const playlist = usePlaylist(id);
-  const header = playlist.data?.pages[0]?.header ?? null;
+  const rawHeader = playlist.data?.pages[0]?.header ?? null;
+  const customCover = useCustomCovers((s) => s.covers[id] ?? null);
+  const setCustomCover = useCustomCovers((s) => s.setCover);
+  const clearCustomCover = useCustomCovers((s) => s.clearCover);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const header = useMemo(
+    () => (rawHeader && customCover ? { ...rawHeader, thumbnail: customCover } : rawHeader),
+    [rawHeader, customCover],
+  );
   const [filter, setFilter] = useState('');
   usePageTint(useArtworkColor(header?.thumbnail));
 
@@ -62,6 +72,42 @@ export default function PlaylistPage() {
               artworkUrl={header.thumbnail}
               tracks={tracks}
             />
+            <input
+              ref={coverInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                void resizeImageToDataUrl(file)
+                  .then((dataUrl) => {
+                    setCustomCover(id, dataUrl);
+                    toast('Updated playlist cover');
+                  })
+                  .catch(() => toast('Could not load image'));
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => coverInputRef.current?.click()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.06] px-3.5 type-subhead-emphasized text-primary transition-colors hover:bg-white/[0.12]"
+              title="Set custom playlist cover"
+            >
+              <ImagePlus size={15} />
+              <span>Cover</span>
+            </button>
+            {customCover && (
+              <button
+                type="button"
+                onClick={() => clearCustomCover(id)}
+                className="inline-flex h-9 items-center gap-1 rounded-pill border border-white/12 bg-white/[0.06] px-2.5 type-subhead-emphasized text-secondary transition-colors hover:text-primary"
+                title="Reset custom playlist cover"
+              >
+                <RotateCcw size={14} />
+              </button>
+            )}
             {tracks.length > 0 && (
               <>
                 <button
