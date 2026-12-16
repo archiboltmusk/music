@@ -503,7 +503,18 @@ export async function genius(q: LyricsQuery): Promise<Parsed | null> {
   const title = geniusClean(q.title);
   const artist = geniusClean(q.artist);
   const bare = title.replace(/\s*[([].*?[)\]]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-  const attempts = [...new Set([`${artist} ${title}`.trim(), `${artist} ${bare}`.trim(), bare || title])];
+  const artistTokens = artist
+    .split(/[,&/]|\b(?:feat\.?|ft\.?|featuring|with|x)\b/i)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 2);
+  const leadArtist = artistTokens[0] ?? '';
+  const attempts = [
+    ...new Set(
+      artist
+        ? [`${artist} ${title}`.trim(), `${leadArtist} ${bare}`.trim()].filter(Boolean)
+        : [bare || title],
+    ),
+  ];
   for (const query of attempts) {
     const body = json<{ response?: { sections?: { type?: string; hits?: { result?: Obj }[] }[] } }>(
       await lyricsGet(urlWith('https://genius.com/api/search/multi', { q: query }), { route: 'extension' }),
@@ -516,9 +527,14 @@ export async function genius(q: LyricsQuery): Promise<Parsed | null> {
         const ht = String(hit.title ?? '').toLowerCase();
         const ha = String(hit.artist_names ?? '').toLowerCase();
         const titleMatch = !!t && (ht === t || ht.includes(t) || t.includes(ht));
-        const artistMatch = !!a && (ha === a || ha.includes(a) || a.includes(ha));
-        if (!titleMatch && !artistMatch) return null;
-        let score = (ht === t ? 50 : titleMatch ? 25 : 0) + (artistMatch ? (ha === a ? 40 : 20) : 0);
+        const artistMatch =
+          !a ||
+          ha === a ||
+          ha.includes(a) ||
+          a.includes(ha) ||
+          artistTokens.some((tok) => ha.includes(tok));
+        if (!titleMatch || !artistMatch) return null;
+        let score = (ht === t ? 50 : 25) + (a ? (ha === a ? 40 : 20) : 0);
         const path = String(hit.path ?? '');
         if (/translation/i.test(path) && !t.includes('translation')) score -= 30;
         if (/tracklist|album-art/i.test(path)) score -= 50;
