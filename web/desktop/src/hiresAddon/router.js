@@ -18,7 +18,7 @@ function cleanQueryText(str) {
         .replace(/\s+/g, ' ')
         .trim();
 }
-const SEARCH_BUDGET_MS = 3500;
+const SEARCH_BUDGET_MS = 2200;
 const metaCache = createCache(60 * 60 * 1000, 2000);
 
 function decodeRow(row) {
