@@ -264,7 +264,8 @@ export type BridgeEvent =
   | { event: 'spotify.authState'; data: SpotifyAuthState }
   | { event: 'discord.state'; data: DiscordState }
   | { event: 'audio.playbackState'; data: NativePlaybackState }
-  | { event: 'audio.playbackEnded'; data: { url: string } };
+  | { event: 'audio.playbackEnded'; data: { url: string } }
+  | { event: 'audio.deviceChanged'; data: AudioHardwareStatus };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {

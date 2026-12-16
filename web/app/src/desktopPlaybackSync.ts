@@ -370,7 +370,10 @@ export function useDesktopPlaybackSync(): void {
           'button[aria-label*="Like" i], button[aria-label*="Unlike" i], button[aria-label*="Favorite" i]',
         );
         likeBtn?.click();
-      } else if (action.type === 'refreshAudioDevice') void refreshHardwareAudioStatus();
+      } else if (action.type === 'refreshAudioDevice') {
+        void player.setOutputDeviceId('default');
+        void refreshHardwareAudioStatus();
+      }
       else if (action.type === 'lastfmAuthToken' && action.value) {
         void import('@/playback/scrobbling').then(async ({ lastfmGetWebSession, useScrobbling }) => {
           const sc = useScrobbling.getState();

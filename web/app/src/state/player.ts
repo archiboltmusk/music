@@ -32,6 +32,7 @@ import {
 } from '@/playback/queue/timeline';
 import { summary } from '@/addons/format';
 import type { ResolvedAddonStream } from '@/addons/resolve';
+import { applyAmbienceOutputDevice } from '@/playback/ambience';
 import { equalPowerCrossfade } from '@/playback/equalPowerFade';
 import { trackLog } from '@/playback/trackLog';
 import {
@@ -527,6 +528,8 @@ function ensureNativePlaybackListener(): void {
       nativePositionSec = 0;
       nativeDecoder = null;
       void advance(true);
+    } else if (ev.event === 'audio.deviceChanged') {
+      handleHardwareDeviceUpdate(ev.data, true);
     }
   });
 }
@@ -651,6 +654,60 @@ function syncAirPodsAutoEq(status: AudioHardwareStatus | null): void {
   }
 }
 
+let routeRebindTimer: number | null = null;
+
+function scheduleOutputRouteRebind(): void {
+  const run = () => {
+    const s0 = usePlayer.getState();
+    void applyOutputDevice(s0.outputDeviceId, true).then(() => {
+      if (graph?.ctx.state === 'suspended') {
+        const st = usePlayer.getState().status;
+        if (st === 'playing' || st === 'buffering') void graph.ctx.resume();
+      }
+    });
+  };
+  run();
+  if (typeof window !== 'undefined') {
+    if (routeRebindTimer !== null) window.clearTimeout(routeRebindTimer);
+    // Bluetooth A2DP handoff on macOS often finishes 200-400ms after the first route event.
+    routeRebindTimer = window.setTimeout(() => {
+      routeRebindTimer = null;
+      run();
+    }, 350);
+  }
+}
+
+function handleHardwareDeviceUpdate(status: AudioHardwareStatus, forceRouteRebind = false): void {
+  const prevId = lastHardwareStatus?.deviceId ?? null;
+  const prevName = lastHardwareStatus?.deviceName ?? null;
+  lastHardwareStatus = status;
+  const deviceChanged = Boolean(
+    status.supported &&
+    ((status.deviceName && status.deviceName !== lastActiveDeviceName) ||
+      (prevId !== null && status.deviceId !== prevId) ||
+      (prevName !== null && status.deviceName !== prevName)),
+  );
+  if (status.supported && status.deviceName && status.deviceName !== lastActiveDeviceName) {
+    lastActiveDeviceName = status.deviceName;
+    if (!applyDeviceProfileIfSaved(status.deviceName)) {
+      syncAirPodsAutoEq(status);
+    }
+  } else {
+    syncAirPodsAutoEq(status);
+  }
+  if (forceRouteRebind || deviceChanged) {
+    scheduleOutputRouteRebind();
+    const s = usePlayer.getState();
+    if (s.nowPlaying?.stream) {
+      const claimedLossless = !!(s.nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(s.nowPlaying.stream.codec ?? ''));
+      void syncHardwareSampleRate(s.nowPlaying.stream.sampleRateHz, claimedLossless);
+    }
+    if (s.exclusiveAudioMode) {
+      void syncExclusiveAudioMode(true);
+    }
+  }
+}
+
 export async function refreshHardwareAudioStatus(): Promise<AudioHardwareStatus | null> {
   if (!hasAudioCapability()) return null;
   ensureNativePlaybackListener();
@@ -658,16 +715,7 @@ export async function refreshHardwareAudioStatus(): Promise<AudioHardwareStatus 
   if (!bridge) return null;
   try {
     const status = await bridge.call('audio.status', {});
-    lastHardwareStatus = status;
-    const deviceChanged = status.supported && status.deviceName && status.deviceName !== lastActiveDeviceName;
-    if (deviceChanged) {
-      lastActiveDeviceName = status.deviceName;
-      if (!applyDeviceProfileIfSaved(status.deviceName)) {
-        syncAirPodsAutoEq(status);
-      }
-    } else {
-      syncAirPodsAutoEq(status);
-    }
+    handleHardwareDeviceUpdate(status, false);
     return status;
   } catch {
     return null;
@@ -813,6 +861,7 @@ let wakeListenersBound = false;
 
 function ensureQualityMonitorLoop(): void {
   if (typeof window === 'undefined') return;
+  ensureNativePlaybackListener();
   if (!wakeListenersBound) {
     wakeListenersBound = true;
     const onWake = () => {
@@ -825,23 +874,8 @@ function ensureQualityMonitorLoop(): void {
       }
     };
     const onDeviceChange = () => {
-      const s0 = usePlayer.getState();
-      void applyOutputDevice(s0.outputDeviceId).then(() => {
-        if (graph?.ctx.state === 'suspended') {
-          const st = usePlayer.getState().status;
-          if (st === 'playing' || st === 'buffering') void graph.ctx.resume();
-        }
-      });
-      void refreshHardwareAudioStatus().then(() => {
-        const s = usePlayer.getState();
-        if (s.nowPlaying?.stream) {
-          const claimedLossless = !!(s.nowPlaying.stream.bitDepth || /^(FLAC|ALAC|WAV|PCM|AIFF)$/i.test(s.nowPlaying.stream.codec ?? ''));
-          void syncHardwareSampleRate(s.nowPlaying.stream.sampleRateHz, claimedLossless);
-        }
-        if (s.exclusiveAudioMode) {
-          void syncExclusiveAudioMode(true);
-        }
-      });
+      scheduleOutputRouteRebind();
+      void refreshHardwareAudioStatus();
     };
     window.addEventListener('online', onWake);
     navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
@@ -935,11 +969,57 @@ function applyPlaybackRate(): void {
   }
 }
 
-async function applyOutputDevice(deviceId: string): Promise<void> {
-  const sinkTarget = !deviceId || deviceId === 'default' ? '' : deviceId;
-  const ctx = graph?.ctx as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | undefined;
+async function resolveSinkTarget(deviceId: string): Promise<{ sinkTarget: string; alternateId: string | null }> {
+  let outputs: MediaDeviceInfo[] = [];
+  if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      outputs = list.filter((d) => d.kind === 'audiooutput');
+    } catch {
+      outputs = [];
+    }
+  }
+
+  let requested = deviceId || 'default';
+  if (requested !== 'default' && outputs.length > 0 && !outputs.some((d) => d.deviceId === requested)) {
+    // Saved Bluetooth/USB device is disconnected: reset stale outputDeviceId to System Default.
+    requested = 'default';
+    if (usePlayer.getState().outputDeviceId !== 'default') {
+      usePlayer.setState({ outputDeviceId: 'default' });
+      saveSettings(usePlayer.getState());
+    }
+  }
+
+  let sinkTarget = requested === 'default' ? '' : requested;
+  if (requested === 'default' && lastHardwareStatus?.supported && lastHardwareStatus.deviceName) {
+    const targetName = lastHardwareStatus.deviceName.trim().toLowerCase();
+    const matched = outputs.find((d) => {
+      if (!d.deviceId || d.deviceId === 'default') return false;
+      const clean = d.label.replace(/^Default\s*-\s*/i, '').trim().toLowerCase();
+      return clean === targetName || (clean.length > 0 && (clean.includes(targetName) || targetName.includes(clean)));
+    });
+    if (matched) {
+      sinkTarget = matched.deviceId;
+    }
+  }
+
+  const alternate = outputs.find((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== sinkTarget);
+  return { sinkTarget, alternateId: alternate?.deviceId ?? null };
+}
+
+async function applyOutputDevice(deviceId: string, forceRebind = false): Promise<void> {
+  const { sinkTarget, alternateId } = await resolveSinkTarget(deviceId);
+  const ctx = graph?.ctx as (AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> }) | undefined;
   if (ctx && typeof ctx.setSinkId === 'function') {
     try {
+      // Chromium's AudioContext.setSinkId() is a no-op when sinkId === current sinkId,
+      // which leaves CoreAudio stuck on MacBook Speakers after Bluetooth connects.
+      if (forceRebind && (ctx.sinkId ?? '') === sinkTarget) {
+        const bounceTarget = sinkTarget !== '' ? '' : alternateId;
+        if (bounceTarget !== null) {
+          await ctx.setSinkId(bounceTarget).catch(() => {});
+        }
+      }
       await ctx.setSinkId(sinkTarget);
     } catch {
       if (sinkTarget !== '') {
@@ -948,9 +1028,15 @@ async function applyOutputDevice(deviceId: string): Promise<void> {
     }
   }
   for (const deck of decks ?? []) {
-    const audioWithSink = deck.audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+    const audioWithSink = deck.audio as HTMLAudioElement & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
     if (typeof audioWithSink.setSinkId === 'function') {
       try {
+        if (forceRebind && (audioWithSink.sinkId ?? '') === sinkTarget) {
+          const bounceTarget = sinkTarget !== '' ? '' : alternateId;
+          if (bounceTarget !== null) {
+            await audioWithSink.setSinkId(bounceTarget).catch(() => {});
+          }
+        }
         await audioWithSink.setSinkId(sinkTarget);
       } catch {
         if (sinkTarget !== '') {
@@ -959,6 +1045,7 @@ async function applyOutputDevice(deviceId: string): Promise<void> {
       }
     }
   }
+  await applyAmbienceOutputDevice(sinkTarget);
 }
 
 function syncSkipSilence(): void {
@@ -1950,7 +2037,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const next = outputDeviceId || 'default';
     set({ outputDeviceId: next });
     saveSettings(get());
-    await applyOutputDevice(next);
+    await applyOutputDevice(next, true);
     void refreshHardwareAudioStatus();
   },
 

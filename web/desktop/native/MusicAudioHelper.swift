@@ -91,6 +91,11 @@ struct PlaybackEndedEvent: Codable {
   let url: String
 }
 
+struct DeviceChangeEvent: Codable {
+  let event: String
+  let status: AudioStatus
+}
+
 private var originalSampleRates: [AudioDeviceID: Double] = [:]
 private var hoggedDeviceId: AudioDeviceID?
 private var ourHogPid: pid_t?
@@ -848,13 +853,40 @@ private final class NativePlaybackEngine: @unchecked Sendable {
       DispatchQueue.global(qos: .userInitiated).async {
         guard let self else { return }
         self.lock.lock()
-        defer { self.lock.unlock() }
-        guard self.generation == myGen, self.isActive, self.isPlaying, !self.streamEnded else { return }
+        guard self.generation == myGen, self.isActive, self.isPlaying, !self.streamEnded else {
+          self.lock.unlock()
+          return
+        }
+        let currentDefault = defaultOutputDevice()
+        let newRate = currentDefault != AudioDeviceID(kAudioObjectUnknown) ? getNominalSampleRate(currentDefault) : 0
+        if newRate > 0 && abs(newRate - self.currentSampleRateHz) >= 1.0, !self.activeUrl.isEmpty {
+          let resumeUrl = self.activeUrl
+          let resumePos = self.computedPositionLocked()
+          let dur = self.durationSec > 0 ? self.durationSec : nil
+          let vol = self.volume
+          let bands = self.eqBands
+          let eqOn = self.eqEnabled
+          self.lock.unlock()
+          _ = self.play(
+            url: resumeUrl,
+            sampleRateHz: newRate,
+            startSec: resumePos,
+            durationSec: dur,
+            volume: vol,
+            eqBands: bands,
+            eqEnabled: eqOn
+          )
+          return
+        }
+        if currentDefault != AudioDeviceID(kAudioObjectUnknown) {
+          try? newEngine.outputNode.auAudioUnit.setDeviceID(currentDefault)
+        }
         self.configureEqLocked()
         if !newEngine.isRunning {
           try? newEngine.start()
         }
         newPlayer.play()
+        self.lock.unlock()
       }
     }
     newPlayer.play()
@@ -1258,7 +1290,7 @@ if CommandLine.arguments.contains("--daemon") {
   )
   AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defaultOutAddr, DispatchQueue.main) { _, _ in
     // Re-emit status so the desktop app sees AirPods/Bluetooth route changes immediately.
-    printJSON(buildStatus())
+    printJSON(DeviceChangeEvent(event: "deviceChanged", status: buildStatus()))
   }
   RunLoop.main.run()
 }

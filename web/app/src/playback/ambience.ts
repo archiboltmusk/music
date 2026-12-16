@@ -95,6 +95,15 @@ let audioCtx: AudioContext | null = null;
 let sourceNode: AudioBufferSourceNode | null = null;
 let gainNode: GainNode | null = null;
 let activeSound: AmbienceSoundId = 'off';
+let currentSinkId = '';
+
+export async function applyAmbienceOutputDevice(sinkId: string): Promise<void> {
+  currentSinkId = sinkId;
+  const ctx = audioCtx as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
+  if (ctx && typeof ctx.setSinkId === 'function') {
+    await ctx.setSinkId(sinkId).catch(() => {});
+  }
+}
 
 function stopNoiseGraph(): void {
   try {
@@ -119,6 +128,12 @@ function syncNoiseGraph(sound: AmbienceSoundId, volume: number): void {
     audioCtx = new Ctor();
     gainNode = audioCtx.createGain();
     gainNode.connect(audioCtx.destination);
+    if (currentSinkId) {
+      const ctxWithSink = audioCtx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+      if (typeof ctxWithSink.setSinkId === 'function') {
+        void ctxWithSink.setSinkId(currentSinkId).catch(() => {});
+      }
+    }
   }
   if (audioCtx.state === 'suspended') void audioCtx.resume();
   if (gainNode) {

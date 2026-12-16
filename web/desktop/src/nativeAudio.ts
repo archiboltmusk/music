@@ -53,7 +53,16 @@ interface HelperPlaybackEndedEvent {
   url: string;
 }
 
-type HelperAsyncEvent = HelperRemoteEvent | HelperPlaybackStateEvent | HelperPlaybackEndedEvent;
+interface HelperDeviceChangedEvent {
+  event: 'deviceChanged';
+  status: HelperStatus;
+}
+
+type HelperAsyncEvent =
+  | HelperRemoteEvent
+  | HelperPlaybackStateEvent
+  | HelperPlaybackEndedEvent
+  | HelperDeviceChangedEvent;
 
 export interface NativeNowPlayingPayload {
   title: string;
@@ -104,6 +113,11 @@ export function setNativePlaybackEventHandler(
   handler: ((event: HelperPlaybackStateEvent | HelperPlaybackEndedEvent) => void) | null,
 ): void {
   playbackEventHandler = handler;
+}
+
+let deviceChangeHandler: ((status: AudioHardwareStatus) => void) | null = null;
+export function setNativeDeviceChangeHandler(handler: ((status: AudioHardwareStatus) => void) | null): void {
+  deviceChangeHandler = handler;
 }
 
 function helperBinaryPath(): string | null {
@@ -167,6 +181,8 @@ function ensureDaemon(): HelperDaemon | null {
             remoteCommandHandler?.(parsed);
           } else if (parsed.event === 'playbackState' || parsed.event === 'playbackEnded') {
             playbackEventHandler?.(parsed);
+          } else if (parsed.event === 'deviceChanged') {
+            deviceChangeHandler?.(mapStatus(parsed.status));
           }
           continue;
         }

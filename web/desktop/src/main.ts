@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { errorResponse, isBridgeRequest, okResponse, type BridgeEvent, type BridgeRequest, type Capability } from '@music/shared/bridge';
 import { handleAddonRequest, isAddonRequest, mediaScheme, serveAddonMedia } from './addons';
 import { resolveYtDlpAudio } from './mediaFallback';
-import { disposeNativeAudio, handleAudioRequest, isAudioRequest, setNativePlaybackEventHandler, setNativeRemoteCommandHandler, updateNativeNowPlaying } from './nativeAudio';
+import { disposeNativeAudio, handleAudioRequest, isAudioRequest, setNativeDeviceChangeHandler, setNativePlaybackEventHandler, setNativeRemoteCommandHandler, updateNativeNowPlaying } from './nativeAudio';
 import * as discord from '../../extension/lib/discord';
 import { createCookieWatcher, createDispatcher } from '../../extension/lib/dispatch';
 import { LYRIC_ORIGINS } from '../../extension/lib/lyricHosts';
@@ -660,6 +660,9 @@ app.whenReady().then(async () => {
     } else if (ev.event === 'playbackEnded') {
       broadcast({ event: 'audio.playbackEnded', data: { url: ev.url } });
     }
+  });
+  setNativeDeviceChangeHandler((status) => {
+    broadcast({ event: 'audio.deviceChanged', data: status });
   });
   setNativeRemoteCommandHandler((remote) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
