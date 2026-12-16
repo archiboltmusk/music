@@ -26,6 +26,7 @@ export interface FlacoraMatch {
 }
 
 const FLACORA_MIRRORS = [
+  'https://api.monochrome.tf',
   'https://tidal.kinoplus.online',
   'https://hifi.p1nk.io',
 ];
