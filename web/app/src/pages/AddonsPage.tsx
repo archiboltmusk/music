@@ -219,7 +219,10 @@ export default function AddonsPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    window.location.reload();
+                    for (const s of sources) {
+                      void clientFor(s).manifest().catch(() => null);
+                    }
+                    toast('Re-probing all installed addons…');
                   }}
                   className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
                 >
@@ -343,9 +346,7 @@ function AddonRow({ source, first, last }: { source: AddonConfig; first: boolean
           <span className={`${settingsUi.rowDetail} truncate`}>{host}</span>
           <span className={`${settingsUi.rowDetail} ${line.tone}`}>{line.text}</span>
           {source.bitchordAuth === false && !localExtId && (
-            <button className={`${settingsUi.rowDetail} w-fit text-start underline-offset-2 hover:underline`} onClick={() => setExplainOutdated(true)}>
-              Outdated addon
-            </button>
+            <span className={settingsUi.rowDetail}>Open HTTP addon</span>
           )}
           {localExtId && <span className={settingsUi.rowDetail}>Local JS sandbox extension</span>}
           {source.bitchordAuth === true && <span className={settingsUi.rowDetail}>Asks for BitChord verification</span>}

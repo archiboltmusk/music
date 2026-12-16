@@ -171,7 +171,13 @@ export function ensureAddonsLoaded(): Promise<void> {
           : [];
       });
       const LOCAL_HIRES_ID = 'bitchord-hires-local';
-      if (!sources.some((s) => s.id === LOCAL_HIRES_ID || s.baseUrl === 'http://127.0.0.1:47822')) {
+      const hasHiresAddon = sources.some(
+        (s) =>
+          s.id === LOCAL_HIRES_ID ||
+          s.baseUrl === 'http://127.0.0.1:47822' ||
+          s.baseUrl.includes('bitchord-hires-addon.mahatoanupam002.workers.dev'),
+      );
+      if (!hasHiresAddon) {
         sources.unshift({
           id: LOCAL_HIRES_ID,
           label: 'Hi-Res Lossless (Built-in)',
