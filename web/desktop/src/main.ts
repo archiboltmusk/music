@@ -1,6 +1,7 @@
 // First: the `browser` global the extension's lib code expects.
 import { chromeUserAgent, EXTENSION_ORIGIN, extensionStorage, setTabsHost } from './browserShim';
 
+import { startLocalHiresAddonServer } from './hiresAddonServer';
 import { resolveMagnetStream } from './torrentStream';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, powerMonitor, powerSaveBlocker, protocol, screen, session, systemPreferences } from 'electron';
 import { existsSync, statSync } from 'node:fs';
@@ -579,6 +580,7 @@ function installMacMenu(): void {
 }
 
 app.whenReady().then(async () => {
+  void startLocalHiresAddonServer().catch(() => {});
   ensureAppFolders();
   serveRenderer();
   serveAddonMedia(PAGE_ORIGIN);

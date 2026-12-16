@@ -170,6 +170,21 @@ export function ensureAddonsLoaded(): Promise<void> {
             ]
           : [];
       });
+      const LOCAL_HIRES_ID = 'bitchord-hires-local';
+      if (!sources.some((s) => s.id === LOCAL_HIRES_ID || s.baseUrl === 'http://127.0.0.1:47822')) {
+        sources.unshift({
+          id: LOCAL_HIRES_ID,
+          label: 'Hi-Res Lossless (Built-in)',
+          baseUrl: 'http://127.0.0.1:47822',
+          enabled: true,
+          qualityOptions: [
+            { label: 'Lossless (FLAC, up to 24/192)', value: 'lossless' },
+            { label: 'High (FLAC, up to 24/96)', value: 'high' },
+          ],
+          pickedQuality: 'lossless',
+          bitchordAuth: false,
+        });
+      }
       useAddons.setState({ sources, loaded: true });
     } catch (error) {
       trackLog.w(`addons: couldn’t read the saved list: ${String(error)}`);
