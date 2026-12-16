@@ -1,4 +1,5 @@
 import { config } from '@/config';
+import { getFlacoraEnabled, resolveFlacoraLossless } from './flacora';
 import { findGaanaAudioCandidates } from '@/data/india/gaana';
 import { findJioSaavnAudioCandidates } from '@/data/india/jiosaavn';
 import { useIndiaMusic } from '@/data/india/preferences';
@@ -709,7 +710,8 @@ export async function addonStreamFor(
   const useGaana = indiaPrefs.gaanaAudio && exclude !== 'gaana';
   const useSoundCloud = indiaPrefs.soundcloudAudio && exclude !== 'soundcloud';
   const useArchive = indiaPrefs.archiveAudio && exclude !== 'internet-archive';
-  if (!rawSources.length && !useJioSaavn && !useGaana && !useSoundCloud && !useArchive) return null;
+  const useFlacora = getFlacoraEnabled() && exclude !== 'flacora';
+  if (!rawSources.length && !useJioSaavn && !useGaana && !useSoundCloud && !useArchive && !useFlacora) return null;
   const sources = adaptiveOrder(rawSources, target);
 
   const raceController = new AbortController();
@@ -843,6 +845,28 @@ export async function addonStreamFor(
   addBuiltinRace(useArchive, 'internet-archive', 'Internet Archive', (cb) =>
     resolveBuiltinFreeSource('internet-archive', target, raceController.signal, cb),
   );
+  addBuiltinRace(useFlacora, 'flacora', 'Flacora', async (cb) => {
+    const match = await resolveFlacoraLossless(target.title, target.artist ?? '', raceController.signal);
+    if (!match) return null;
+    cb('hit', 'Flacora FLAC');
+    return {
+      url: match.url,
+      transport: null,
+      durationSec: match.durationSec || null,
+      configId: 'flacora',
+      sourceName: 'Flacora',
+      trackId: match.title,
+      belowRequest: false,
+      format: {
+        codec: 'FLAC',
+        container: 'flac',
+        quality: 'LOSSLESS',
+        kbps: 1411,
+        sampleRateHz: 44100,
+        bitDepth: 16,
+      },
+    };
+  });
   const answers: (ResolvedAddonStream | null | undefined)[] = runs.map(() => undefined);
 
   return new Promise((resolve) => {
