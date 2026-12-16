@@ -1105,18 +1105,36 @@ export function FullScreenPlayer() {
                       alt=""
                       referrerPolicy="no-referrer"
                       className="absolute inset-0 size-full rounded-[inherit] object-cover"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth / img.naturalHeight > 1.25) {
+                          img.style.transform = 'scale(1.35)';
+                        } else {
+                          img.style.transform = '';
+                        }
+                      }}
                     />
                     <img
                       key={nowPlaying.artworkUrl}
                       ref={(img) => {
-                        if (img && img.complete && img.naturalWidth > 0) img.setAttribute('data-loaded', '');
+                        if (img && img.complete && img.naturalWidth > 0) {
+                          img.setAttribute('data-loaded', '');
+                          img.style.transform = img.naturalWidth / img.naturalHeight > 1.25 ? 'scale(1.35)' : '';
+                        }
                       }}
                       className={`${artworkLayer} data-loaded:opacity-100`}
                       src={highestArtwork(nowPlaying.artworkUrl)}
                       alt=""
                       referrerPolicy="no-referrer"
                       decoding="async"
-                      onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        img.setAttribute('data-loaded', '');
+                        img.style.transform =
+                          img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth / img.naturalHeight > 1.25
+                            ? 'scale(1.35)'
+                            : '';
+                      }}
                     />
                   </>
                 )}

@@ -23,6 +23,7 @@ let popoverWindow: BrowserWindow | null = null;
 let ipcBound = false;
 let activeCallbacks: TrayPopoverCallbacks | null = null;
 let latestState: TrayPopoverState | null = null;
+let pinnedMode = false;
 
 const POPOVER_W = 336;
 const POPOVER_H = 382;
@@ -564,7 +565,7 @@ function createPopoverWindow(): BrowserWindow {
     transparent: true,
     roundedCorners: true,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     alwaysOnTop: true,
@@ -580,7 +581,7 @@ function createPopoverWindow(): BrowserWindow {
   });
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.on('blur', () => {
-    if (!win.isDestroyed() && win.isVisible()) win.hide();
+    if (!pinnedMode && !win.isDestroyed() && win.isVisible()) win.hide();
   });
   win.on('closed', () => {
     if (popoverWindow === win) popoverWindow = null;
@@ -602,6 +603,7 @@ export function updateTrayPopover(state: TrayPopoverState): void {
 
 export function toggleTrayPopover(trayBounds: Rectangle, callbacks: TrayPopoverCallbacks): void {
   activeCallbacks = callbacks;
+  pinnedMode = false;
   const win = popoverWindow && !popoverWindow.isDestroyed() ? popoverWindow : createPopoverWindow();
   if (win.isVisible()) {
     win.hide();
@@ -613,6 +615,23 @@ export function toggleTrayPopover(trayBounds: Rectangle, callbacks: TrayPopoverC
     Math.max(area.x + 8, Math.min(area.x + area.width - POPOVER_W - 8, trayBounds.x + trayBounds.width / 2 - POPOVER_W / 2)),
   );
   const y = Math.round(trayBounds.y + trayBounds.height + 6);
+  win.setPosition(x, y, false);
+  if (latestState) updateTrayPopover(latestState);
+  win.show();
+  win.focus();
+}
+
+export function toggleFloatingMiniPlayer(): void {
+  const win = popoverWindow && !popoverWindow.isDestroyed() ? popoverWindow : createPopoverWindow();
+  if (win.isVisible() && pinnedMode) {
+    pinnedMode = false;
+    win.hide();
+    return;
+  }
+  pinnedMode = true;
+  const area = screen.getPrimaryDisplay().workArea;
+  const x = Math.round(area.x + area.width - POPOVER_W - 20);
+  const y = Math.round(area.y + area.height - POPOVER_H - 20);
   win.setPosition(x, y, false);
   if (latestState) updateTrayPopover(latestState);
   win.show();

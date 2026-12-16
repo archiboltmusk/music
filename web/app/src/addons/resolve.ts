@@ -534,7 +534,7 @@ async function resolveBuiltinJioSaavn(
 ): Promise<ResolvedAddonStream | null> {
   if (signal.aborted) return null;
   try {
-    const candidates = await findJioSaavnAudioCandidates(target, lengthSlackSec());
+    const candidates = await findJioSaavnAudioCandidates(target, Math.max(lengthSlackSec(), 15));
     if (signal.aborted) return null;
     if (!candidates.length) {
       onAttempt('miss', 'No strict JioSaavn match');
@@ -591,7 +591,7 @@ async function resolveBuiltinGaana(
 ): Promise<ResolvedAddonStream | null> {
   if (signal.aborted) return null;
   try {
-    const candidates = await findGaanaAudioCandidates(target, lengthSlackSec());
+    const candidates = await findGaanaAudioCandidates(target, Math.max(lengthSlackSec(), 15));
     if (signal.aborted) return null;
     if (!candidates.length) {
       onAttempt('miss', 'No strict Gaana match');
@@ -638,10 +638,11 @@ async function resolveBuiltinFreeSource(
   if (signal.aborted) return null;
   const label = kind === 'soundcloud' ? 'SoundCloud' : 'Internet Archive';
   try {
+    const freeSlack = Math.max(lengthSlackSec(), 15);
     const candidates =
       kind === 'soundcloud'
-        ? await findSoundCloudAudioCandidates(target, lengthSlackSec())
-        : await findInternetArchiveAudioCandidates(target, lengthSlackSec());
+        ? await findSoundCloudAudioCandidates(target, freeSlack)
+        : await findInternetArchiveAudioCandidates(target, freeSlack);
     if (signal.aborted) return null;
     if (!candidates.length) {
       onAttempt('miss', `No strict ${label} match`);

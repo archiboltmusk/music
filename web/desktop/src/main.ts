@@ -16,6 +16,7 @@ import { installRules } from '../../extension/lib/rules';
 import { installEngine, type RequestContext } from './dnr';
 import { releaseMemoryWhileHidden } from './memory';
 import { closeToTray, flushDesktopSettings, onSessionEnd, settingsNow, setUpTray, updateTrayPlayback } from './tray';
+import { toggleFloatingMiniPlayer } from './trayPopover';
 import { normalizeThumbarState, setUpThumbar, type ThumbarController } from './thumbar';
 import { ensureAppFolders } from './appPaths';
 import { revealDownload, revealWatchSync, saveDownload, saveWatchSyncTrack } from './downloads';
@@ -867,6 +868,12 @@ function registerGlobalMediaShortcuts(): void {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('bitchord-desktop:deep-link', { type: 'toggleBitPerfect' });
         }
+      },
+    ],
+    [
+      'CommandOrControl+Shift+M',
+      () => {
+        toggleFloatingMiniPlayer();
       },
     ],
   ];
