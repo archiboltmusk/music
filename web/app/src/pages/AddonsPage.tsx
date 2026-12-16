@@ -920,7 +920,7 @@ function ExtensionStoreView({
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleQuickInstall();
           }}
-          placeholder="Paste addon URL, manifest.json, or bitchord://addon/install?manifest=..."
+          placeholder="Paste addon URL, manifest.json, or magnet:? link..."
           aria-label="Install addon from URL"
           className="min-w-0 flex-1 bg-transparent px-1.5 type-body-reduced text-primary placeholder:text-tertiary outline-none"
         />
