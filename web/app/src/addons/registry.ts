@@ -35,6 +35,35 @@ export interface AddonRepository {
 
 const REPOS_KEY = 'bitchord:addon-repos';
 
+export const DEFAULT_COMMUNITY_REPO_URL =
+  'https://raw.githubusercontent.com/archiboltmusk/music/main/community-addons.json';
+
+/**
+ * Normalizes a Stremio-style addon install input:
+ * - `bitchord://addon/install?manifest=https://...`
+ * - `stremio://host/manifest.json` -> `https://host/manifest.json`
+ * - `https://host` or `https://host/manifest.json`
+ */
+export function parseAddonInstallInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    if (/^bitchord:\/\//i.test(trimmed)) {
+      const u = new URL(trimmed);
+      const manifest = u.searchParams.get('manifest') ?? u.searchParams.get('url');
+      return manifest && /^https?:\/\//i.test(manifest) ? manifest.replace(/\/manifest\.json$/i, '') : null;
+    }
+    if (/^stremio:\/\//i.test(trimmed)) {
+      return `https://${trimmed.slice('stremio://'.length)}`.replace(/\/manifest\.json$/i, '');
+    }
+    const u = new URL(trimmed);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return trimmed.replace(/\/manifest\.json$/i, '');
+  } catch {
+    return null;
+  }
+}
+
 const VALID_CAPABILITIES = new Set<AddonCapability>(['stream', 'search', 'metadata', 'lyrics', 'server']);
 
 function normalizeCapabilities(

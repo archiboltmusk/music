@@ -1,0 +1,41 @@
+{
+  "name": "Music Community Addon Catalog",
+  "extensions": [
+    {
+      "id": "jiosaavn-320",
+      "name": "JioSaavn 320 kbps (Built-in)",
+      "version": "1.0.0",
+      "description": "Direct 320 kbps AAC streaming for Indian film, indie, and regional tracks with automatic YouTube fallback.",
+      "author": "archiboltmusk",
+      "baseUrl": "https://www.jiosaavn.com/api.php",
+      "capabilities": ["stream", "lyrics"],
+      "qualityTag": "320 kbps AAC",
+      "verified": true,
+      "homepage": "https://github.com/archiboltmusk/music"
+    },
+    {
+      "id": "lrclib-lyrics",
+      "name": "LRCLIB Synced Lyrics (Built-in)",
+      "version": "1.0.0",
+      "description": "Community-contributed LRC & word-synthesized lyrics with AI vocal-mask intro/break alignment.",
+      "author": "LRCLIB",
+      "baseUrl": "https://lrclib.net/api",
+      "capabilities": ["lyrics"],
+      "qualityTag": "Synced LRC",
+      "verified": true,
+      "homepage": "https://lrclib.net"
+    },
+    {
+      "id": "musicbrainz-metadata",
+      "name": "MusicBrainz Credits & Live Shows (Built-in)",
+      "version": "1.0.0",
+      "description": "Open ISRC, producer, writer, engineer credits and live concert event links.",
+      "author": "MetaBrainz",
+      "baseUrl": "https://musicbrainz.org/ws/2",
+      "capabilities": ["metadata"],
+      "qualityTag": "ISRC + Credits",
+      "verified": true,
+      "homepage": "https://musicbrainz.org"
+    }
+  ]
+}

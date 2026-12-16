@@ -27,6 +27,8 @@ import { getBridge } from '@/extension/bridge';
 import { useParty } from '@/party/listenTogether';
 import {
   compareVersions,
+  DEFAULT_COMMUNITY_REPO_URL,
+  parseAddonInstallInput,
   parseExtensionPackage,
   useAddonRegistry,
   type AddonCapability,
@@ -700,10 +702,13 @@ function ExtensionStoreView({
   onOpenRepos: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [manifestInput, setManifestInput] = useState('');
+  const [installingUrl, setInstallingUrl] = useState(false);
   const [capability, setCapability] = useState<'all' | AddonCapability>('all');
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [updatingAll, setUpdatingAll] = useState(false);
   const installExtension = useAddonRegistry((s) => s.installExtension);
+  const addRepository = useAddonRegistry((s) => s.addRepository);
   const sources = useAddons((s) => s.sources);
 
   const installedPackages = useQuery({
@@ -793,8 +798,66 @@ function ExtensionStoreView({
     }
   };
 
+  const handleQuickInstall = async () => {
+    const baseUrl = parseAddonInstallInput(manifestInput);
+    if (!baseUrl) {
+      toast('Enter a valid https:// addon URL, manifest.json, or bitchord:// link');
+      return;
+    }
+    if (duplicateOf(baseUrl)) {
+      toast('This addon is already installed');
+      return;
+    }
+    setInstallingUrl(true);
+    try {
+      const identified = await identifyAddon(baseUrl);
+      addonsEditor.add(identified);
+      setManifestInput('');
+      toast(`Installed ${identified.label}`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not install addon from URL');
+    } finally {
+      setInstallingUrl(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-white/10 bg-white/[0.04] p-2.5">
+        <input
+          type="text"
+          value={manifestInput}
+          onChange={(e) => setManifestInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void handleQuickInstall();
+          }}
+          placeholder="Paste addon URL, manifest.json, or bitchord://addon/install?manifest=..."
+          aria-label="Install addon from URL"
+          className="min-w-0 flex-1 bg-transparent px-1.5 type-body-reduced text-primary placeholder:text-tertiary outline-none"
+        />
+        <button
+          type="button"
+          disabled={installingUrl || !manifestInput.trim()}
+          onClick={() => void handleQuickInstall()}
+          className="shrink-0 rounded-pill bg-key-bg px-3.5 py-1.5 type-caption-1 font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+        >
+          {installingUrl ? 'Installing…' : 'Install URL'}
+        </button>
+        {extensions.length === 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              void addRepository(DEFAULT_COMMUNITY_REPO_URL)
+                .then(() => toast('Loaded Music Community Addon Catalog'))
+                .catch((err) => toast(err instanceof Error ? err.message : 'Could not load catalog'))
+            }
+            className="shrink-0 rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+          >
+            Load Community Catalog
+          </button>
+        )}
+      </div>
+
       <div className="flex items-center gap-2 rounded-[12px] bg-quinary px-3 py-2 ring-1 ring-white/10">
         <Search size={15} className="shrink-0 text-secondary" />
         <input
