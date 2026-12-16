@@ -2951,29 +2951,31 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
   qualityMonitor.reset(claimedLossless);
   loggedUpsampleForId = null;
   ensureQualityMonitorLoop();
-  void refreshHardwareAudioStatus().then(() => {
+  void refreshHardwareAudioStatus().then((hwStatus) => {
     void syncHardwareSampleRate(track.stream.sampleRateHz, claimedLossless);
     if (usePlayer.getState().exclusiveAudioMode) {
       void syncExclusiveAudioMode(true);
     }
+    const isWired = !isWirelessAppleOrBluetooth(hwStatus);
+    const isHiRes = (track.stream.sampleRateHz ?? 0) >= 48_000 || (track.stream.bitDepth ?? 0) >= 24;
+    if (
+      claimedLossless &&
+      track.stream.mode === 'addon' &&
+      track.stream.nativeUrl &&
+      hasAudioCapability() &&
+      (!usePlayer.getState().automix || (isWired && isHiRes))
+    ) {
+      void playNativeTrack(track.stream.nativeUrl, {
+        sampleRateHz: track.stream.sampleRateHz ?? undefined,
+        durationSec: nowPlaying.durationSec || undefined,
+      }).then((started) => {
+        if (started) {
+          decks?.[active]?.audio.pause();
+          usePlayer.setState({ status: 'playing' });
+        }
+      });
+    }
   });
-  if (
-    claimedLossless &&
-    track.stream.mode === 'addon' &&
-    track.stream.nativeUrl &&
-    hasAudioCapability() &&
-    !usePlayer.getState().automix
-  ) {
-    void playNativeTrack(track.stream.nativeUrl, {
-      sampleRateHz: track.stream.sampleRateHz ?? undefined,
-      durationSec: nowPlaying.durationSec || undefined,
-    }).then((started) => {
-      if (started) {
-        decks?.[active]?.audio.pause();
-        usePlayer.setState({ status: 'playing' });
-      }
-    });
-  }
   silenceDetector.reset();
   silenceSkipping = false;
   applyPlaybackRate();

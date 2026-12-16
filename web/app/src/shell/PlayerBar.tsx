@@ -264,6 +264,7 @@ export function PlayerBar() {
           <button
             className={`${fading} relative`}
             aria-label="Friends Listening"
+            title="Listen Together / Handoff between devices"
             aria-pressed={sidePanel === 'friends'}
             onClick={() => toggleSidePanel('friends')}
           >

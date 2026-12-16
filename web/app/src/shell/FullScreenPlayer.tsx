@@ -1,4 +1,4 @@
-import { ChevronDown, Maximize, Minimize, Music, Sparkles, Users, Video } from 'lucide-react';
+import { ChevronDown, Maximize, Minimize, Music, Sparkles, Tv2, Users, Video } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -972,7 +972,11 @@ export function FullScreenPlayer() {
         ref={rootRef}
         // Over everything but menus and dialogs, which portal above it. The on-dark colours come from tokens.css (data-full-screen).
         // --art, the artwork's side: Apple's 461px at 1440px wide, and never taller than the screen leaves room for.
-        className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate overflow-hidden text-primary [contain:strict] [transform:translate3d(0,0,0)] [--art:min(32vw,calc(100dvh-300px),720px)] max-md:[--art:min(84vw,calc(100dvh-300px),420px)]${isClosing ? ' pointer-events-none' : ''}`}
+        className={`fixed inset-0 z-[calc(var(--z-contextual-menus)-2)] isolate overflow-hidden text-primary [contain:strict] [transform:translate3d(0,0,0)] ${
+          useUi.getState().bigPicture
+            ? '[--art:min(42vw,calc(100dvh-220px),820px)]'
+            : '[--art:min(32vw,calc(100dvh-300px),720px)]'
+        } max-md:[--art:min(84vw,calc(100dvh-300px),420px)]${isClosing ? ' pointer-events-none' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="Now Playing"
@@ -1041,6 +1045,15 @@ export function FullScreenPlayer() {
           onClick={toggleCleanFullScreen}
         >
           <Sparkles size={15} />
+        </button>
+        <button
+          className={`${chromeStyle}${useUi((s) => s.bigPicture) ? ' text-primary' : ''}`}
+          aria-label="Toggle Big Picture mode"
+          aria-pressed={useUi((s) => s.bigPicture)}
+          title="Big Picture / Sofa mode"
+          onClick={() => useUi.getState().toggleBigPicture()}
+        >
+          <Tv2 size={15} />
         </button>
       </div>
 

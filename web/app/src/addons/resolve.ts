@@ -383,6 +383,12 @@ const HIT_CACHE_KEY = 'bitchord:addon-hit-cache';
 const HIT_STATS_KEY = 'bitchord:addon-stats';
 const PROBE_403_COOLDOWN_MS = 5 * 60_000;
 const probeFailureCooldowns = new Map<string, number>();
+const PHONE_ONLY_RE = /phone.?only|sl.*desktop|desktop.*not.*allowed|play.?integrity|attestation.*required/i;
+const phoneOnlyAddons = new Set<string>();
+
+export function isPhoneOnlyAddon(id: string): boolean {
+  return phoneOnlyAddons.has(id);
+}
 
 function loadPersistedMap<V>(key: string): Map<string, V> {
   try {
@@ -542,8 +548,13 @@ export async function addonStreamFor(
   if (!useAddons.getState().playFromAddons || !target.title.trim() || target.isVideo) return null;
   const rawSources = activeAddons().filter((source) => {
     if (source.id === exclude) return false;
+    if (phoneOnlyAddons.has(source.id)) return false;
     if ((probeFailureCooldowns.get(source.id) ?? 0) > Date.now()) return false;
     const snap = clientFor(source).getCircuitSnapshot();
+    if (snap.lastError && PHONE_ONLY_RE.test(snap.lastError)) {
+      phoneOnlyAddons.add(source.id);
+      return false;
+    }
     if (snap.state === 'open') return false;
     if (source.bitchordAuth && snap.lastError && /no addon verification service configured/i.test(snap.lastError)) {
       return false;
@@ -691,6 +702,8 @@ export async function addonStreamFor(
           prev.misses += 1;
         } else if (attempt.status === 'probe_failed' && /401|403|forbidden/i.test(attempt.detail)) {
           probeFailureCooldowns.set(attempt.configId, Date.now() + PROBE_403_COOLDOWN_MS);
+        } else if (attempt.status === 'error' && PHONE_ONLY_RE.test(attempt.detail)) {
+          phoneOnlyAddons.add(attempt.configId);
         }
         addonHitStats.set(attempt.configId, prev);
       }

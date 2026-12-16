@@ -21,6 +21,9 @@ interface UiState {
   cleanFullScreen: boolean;
   setCleanFullScreen: (clean: boolean) => void;
   toggleCleanFullScreen: () => void;
+  /** Big Picture / Sofa & Car mode with oversized artwork and controls. */
+  bigPicture: boolean;
+  toggleBigPicture: () => void;
   /** Remembered right-hand column in the full-screen player; closed by default. */
   fullScreenPanel: FullScreenPanel;
   setFullScreenPanel: (panel: FullScreenPanel) => void;
@@ -115,6 +118,8 @@ export const useUi = create<UiState>()((set) => ({
       localStorage.setItem(FS_CLEAN_KEY, next ? '1' : '0');
       return { cleanFullScreen: next };
     }),
+  bigPicture: false,
+  toggleBigPicture: () => set((s) => ({ bigPicture: !s.bigPicture })),
   fullScreenPanel: readInitialFsPanel(),
   setFullScreenPanel: (fullScreenPanel) => {
     if (fullScreenPanel) localStorage.setItem(FS_PANEL_KEY, fullScreenPanel);

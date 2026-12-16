@@ -32,7 +32,7 @@ import {
   type AddonCapability,
   type RegistryExtension,
 } from '@/addons/registry';
-import { getAddonHitStats, sortAddonsByPerformance } from '@/addons/resolve';
+import { getAddonHitStats, isPhoneOnlyAddon, sortAddonsByPerformance } from '@/addons/resolve';
 import {
   addonName,
   addonsEditor,
@@ -255,7 +255,12 @@ function AddonRow({ source, first, last }: { source: AddonConfig; first: boolean
     enabled: source.enabled,
   });
   const stats = getAddonHitStats(source.id);
-  const baseLine = source.enabled ? healthLine(health.data, health.isFetching) : { text: 'Off', tone: 'text-secondary' };
+  const phoneOnly = isPhoneOnlyAddon(source.id);
+  const baseLine = phoneOnly
+    ? { text: 'Phone-only (requires Android)', tone: 'text-amber-400' }
+    : source.enabled
+      ? healthLine(health.data, health.isFetching)
+      : { text: 'Off', tone: 'text-secondary' };
   const line =
     source.enabled && stats && stats.hits + stats.misses >= 2
       ? { ...baseLine, text: `${baseLine.text} · ${stats.hitRatePct}% hit` }
