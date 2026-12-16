@@ -475,32 +475,8 @@ function saveDeviceProfile(deviceName: string | null | undefined): void {
   }
 }
 
-function applyDeviceProfileIfSaved(deviceName: string | null | undefined): boolean {
-  if (!deviceName) return false;
-  const profile = loadDeviceProfiles()[deviceName];
-  if (!profile) return false;
-  const cur = usePlayer.getState();
-  usePlayer.setState({
-    eqEnabled: profile.eqEnabled,
-    eqPreset: profile.eqPreset,
-    eqBands: normalizeEqBands(profile.eqBands),
-    crossfeed: profile.crossfeed,
-    spatialStage: profile.spatialStage,
-    nightMode: profile.nightMode ?? cur.nightMode,
-    bitPerfectMode: profile.bitPerfectMode ?? cur.bitPerfectMode,
-    autoAirPodsEq: profile.autoAirPodsEq ?? cur.autoAirPodsEq,
-    exclusiveAudioMode: profile.exclusiveAudioMode,
-    autoSampleRateSwitch: profile.autoSampleRateSwitch,
-  });
-  syncAirPodsAutoEq(lastHardwareStatus);
-  syncAudioDsp();
-  syncAutomix();
-  applyPlaybackRate();
-  syncSkipSilence();
-  applyVolumes();
-  saveSettings(usePlayer.getState());
-  void syncExclusiveAudioMode(profile.exclusiveAudioMode);
-  return true;
+function applyDeviceProfileIfSaved(_deviceName: string | null | undefined): boolean {
+  return false;
 }
 
 function ensureNativePlaybackListener(): void {
@@ -614,63 +590,15 @@ function hasAudioCapability(): boolean {
 
 let airPodsAutoApplied = false;
 
-function syncAirPodsAutoEq(status: AudioHardwareStatus | null): void {
-  const s = usePlayer.getState();
-  if (!s.autoAirPodsEq || s.bitPerfectMode) {
-    if (airPodsAutoApplied) {
-      airPodsAutoApplied = false;
-      usePlayer.setState({
-        eqEnabled: false,
-        eqPreset: 'flat',
-        eqBands: presetBandsFor('flat'),
-        crossfeed: false,
-      });
-      syncAudioDsp();
-    }
-    return;
-  }
-  const detectedPreset = status?.supported ? detectAutoEqPreset(status.deviceName, status.isAirPods) : null;
-  if (detectedPreset) {
-    if ((!s.eqEnabled && s.eqPreset === 'flat') || airPodsAutoApplied) {
-      if (s.eqEnabled && s.eqPreset === detectedPreset && s.crossfeed && airPodsAutoApplied) return;
-      airPodsAutoApplied = true;
-      usePlayer.setState({
-        eqEnabled: true,
-        eqPreset: detectedPreset,
-        eqBands: presetBandsFor(detectedPreset),
-        crossfeed: true,
-      });
-      syncAudioDsp();
-    }
-  } else if (airPodsAutoApplied) {
-    airPodsAutoApplied = false;
-    usePlayer.setState({
-      eqEnabled: false,
-      eqPreset: 'flat',
-      eqBands: presetBandsFor('flat'),
-      crossfeed: false,
-    });
-    syncAudioDsp();
-  }
+function syncAirPodsAutoEq(_status: AudioHardwareStatus | null): void {
+  // Disabled: never overwrite the user's EQ/DSP settings automatically on headphone connect.
 }
 
 let routeRebindTimer: number | null = null;
 
 function scheduleOutputRouteRebind(): void {
-  const run = (forceBounce: boolean) => {
-    const s0 = usePlayer.getState();
-    void applyOutputDevice(s0.outputDeviceId, forceBounce, true);
-  };
-  run(true);
-  if (typeof window !== 'undefined') {
-    if (routeRebindTimer !== null) window.clearTimeout(routeRebindTimer);
-    // Bluetooth A2DP handoff on macOS often finishes 200-400ms after the first route event.
-    // Pass forceBounce=false on the follow-up so an already-bound sink isn't bounced twice.
-    routeRebindTimer = window.setTimeout(() => {
-      routeRebindTimer = null;
-      run(false);
-    }, 350);
-  }
+  const s0 = usePlayer.getState();
+  void applyOutputDevice(s0.outputDeviceId);
 }
 
 function handleHardwareDeviceUpdate(status: AudioHardwareStatus, forceRouteRebind = false): void {
@@ -745,58 +673,12 @@ function isWirelessAppleOrBluetooth(status: AudioHardwareStatus | null): boolean
   return Boolean(status.isAirPods || status.isBluetooth || status.transportType === 'bluetooth' || status.transportType === 'airplay');
 }
 
-async function syncHardwareSampleRate(targetRateHz: number | null | undefined, isLossless: boolean): Promise<void> {
-  const { autoSampleRateSwitch, bitPerfectMode } = usePlayer.getState();
-  if (!hasAudioCapability()) return;
-  if (!autoSampleRateSwitch && !bitPerfectMode) return;
-  if (!isLossless || !targetRateHz || !Number.isFinite(targetRateHz) || targetRateHz <= 0) return;
-  if (isWirelessAppleOrBluetooth(lastHardwareStatus)) return;
-  const bridge = getBridge();
-  if (!bridge) return;
-  const activeDeviceId = lastHardwareStatus?.deviceId ?? 'default';
-  if (
-    lastAppliedHardwareRate &&
-    lastAppliedHardwareRate.deviceId === activeDeviceId &&
-    lastAppliedHardwareRate.hz === targetRateHz &&
-    lastHardwareStatus?.nominalSampleRateHz === targetRateHz
-  ) {
-    return;
-  }
-  try {
-    const res = await bridge.call('audio.setSampleRate', { sampleRateHz: targetRateHz });
-    lastHardwareStatus = res;
-    if (res.supported && res.nominalSampleRateHz > 0) {
-      lastAppliedHardwareRate = { deviceId: res.deviceId || activeDeviceId, hz: res.nominalSampleRateHz };
-    }
-    if (res.error) {
-      trackLog.w(`CoreAudio sample-rate switch: ${res.error}`);
-    } else if (res.supported) {
-      trackLog.i(`CoreAudio hardware rate -> ${res.nominalSampleRateHz} Hz (${res.deviceName})`);
-    }
-  } catch (error) {
-    trackLog.w(`CoreAudio sample-rate switch failed: ${String(error)}`);
-  }
+async function syncHardwareSampleRate(_targetRateHz: number | null | undefined, _isLossless: boolean): Promise<void> {
+  // Disabled: let macOS CoreAudio manage sample rates natively without hardware hijacking.
 }
 
-async function syncExclusiveAudioMode(enabled: boolean): Promise<void> {
-  if (!hasAudioCapability()) return;
-  if (enabled && isWirelessAppleOrBluetooth(lastHardwareStatus)) {
-    trackLog.i(`CoreAudio exclusive mode skipped for ${lastHardwareStatus?.deviceName ?? 'wireless output'}`);
-    return;
-  }
-  const bridge = getBridge();
-  if (!bridge) return;
-  try {
-    const res = await bridge.call('audio.setExclusiveMode', { enabled });
-    lastHardwareStatus = res;
-    if (res.error) {
-      trackLog.w(`CoreAudio exclusive mode: ${res.error}`);
-    } else if (res.supported) {
-      trackLog.i(`CoreAudio exclusive mode ${res.exclusiveMode ? 'enabled' : 'disabled'} on ${res.deviceName}`);
-    }
-  } catch (error) {
-    trackLog.w(`CoreAudio exclusive mode failed: ${String(error)}`);
-  }
+async function syncExclusiveAudioMode(_enabled: boolean): Promise<void> {
+  // Disabled: never lock CoreAudio with Hog Mode so system/headphone audio cannot be wedged.
 }
 
 /** Live runtime snapshot of the active Web Audio / HTMLAudioElement graph for the Audio Pipeline dialog. */
@@ -967,100 +849,43 @@ function applyPlaybackRate(): void {
   }
 }
 
-async function resolveSinkTarget(
-  deviceId: string,
-  preferConcreteDefault = false,
-): Promise<{ sinkTarget: string; alternateId: string | null }> {
-  let outputs: MediaDeviceInfo[] = [];
-  if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+async function applyOutputDevice(deviceId: string): Promise<void> {
+  let requested = deviceId || 'default';
+  if (requested !== 'default' && typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
     try {
       const list = await navigator.mediaDevices.enumerateDevices();
-      outputs = list.filter((d) => d.kind === 'audiooutput');
+      const outputs = list.filter((d) => d.kind === 'audiooutput');
+      if (outputs.length > 0 && !outputs.some((d) => d.deviceId === requested)) {
+        requested = 'default';
+        if (usePlayer.getState().outputDeviceId !== 'default') {
+          usePlayer.setState({ outputDeviceId: 'default' });
+          saveSettings(usePlayer.getState());
+        }
+      }
     } catch {
-      outputs = [];
+      // Ignore enumerateDevices errors and fall back to requested target.
     }
   }
-
-  let requested = deviceId || 'default';
-  if (requested !== 'default' && outputs.length > 0 && !outputs.some((d) => d.deviceId === requested)) {
-    // Saved Bluetooth/USB device is disconnected: reset stale outputDeviceId to System Default.
-    requested = 'default';
-    if (usePlayer.getState().outputDeviceId !== 'default') {
-      usePlayer.setState({ outputDeviceId: 'default' });
-      saveSettings(usePlayer.getState());
-    }
-  }
-
-  let sinkTarget = requested === 'default' ? '' : requested;
-  if (preferConcreteDefault && requested === 'default' && lastHardwareStatus?.supported && lastHardwareStatus.deviceName) {
-    const targetName = lastHardwareStatus.deviceName.trim().toLowerCase();
-    const matched = outputs.find((d) => {
-      if (!d.deviceId || d.deviceId === 'default') return false;
-      const clean = d.label.replace(/^Default\s*-\s*/i, '').trim().toLowerCase();
-      return clean === targetName || (clean.length > 0 && (clean.includes(targetName) || targetName.includes(clean)));
-    });
-    if (matched) {
-      sinkTarget = matched.deviceId;
-    }
-  }
-
-  const alternate = outputs.find((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== sinkTarget);
-  return { sinkTarget, alternateId: alternate?.deviceId ?? null };
-}
-
-async function applyOutputDevice(
-  deviceId: string,
-  forceRebind = false,
-  preferConcreteDefault = false,
-): Promise<void> {
-  const { sinkTarget, alternateId } = await resolveSinkTarget(deviceId, preferConcreteDefault);
+  const sinkTarget = requested === 'default' ? '' : requested;
   const ctx = graph?.ctx as (AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> }) | undefined;
   if (ctx && typeof ctx.setSinkId === 'function') {
-    const currentSink = ctx.sinkId ?? '';
-    if (forceRebind || currentSink !== sinkTarget) {
-      try {
-        // Chromium's AudioContext.setSinkId() is a no-op when sinkId === current sinkId,
-        // which leaves CoreAudio stuck on MacBook Speakers after a live Bluetooth route change.
-        if (forceRebind && currentSink === sinkTarget) {
-          const bounceTarget = sinkTarget !== '' ? '' : alternateId;
-          if (bounceTarget !== null) {
-            await ctx.setSinkId(bounceTarget).catch(() => {});
-          }
-        }
-        await ctx.setSinkId(sinkTarget);
-      } catch {
-        if (sinkTarget !== '') {
-          await ctx.setSinkId('').catch(() => {});
-        }
-      }
-      if (ctx.state === 'suspended') {
-        const st = usePlayer.getState().status;
-        if (st === 'playing' || st === 'buffering') void ctx.resume();
-      }
+    if ((ctx.sinkId ?? '') !== sinkTarget) {
+      await ctx.setSinkId(sinkTarget).catch(async () => {
+        if (sinkTarget !== '') await ctx.setSinkId?.('').catch(() => {});
+      });
+    }
+    if (ctx.state === 'suspended') {
+      const st = usePlayer.getState().status;
+      if (st === 'playing' || st === 'buffering') void ctx.resume();
     }
   }
-  // When Web Audio `graph` is active, `deck.audio` is routed through `ctx` via createMediaElementSource;
-  // only call deck.audio.setSinkId when playing directly without the Web Audio graph.
   if (!graph) {
     for (const deck of decks ?? []) {
       const audioWithSink = deck.audio as HTMLAudioElement & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
-      if (typeof audioWithSink.setSinkId === 'function') {
-        const currentSink = audioWithSink.sinkId ?? '';
-        if (forceRebind || currentSink !== sinkTarget) {
-          try {
-            if (forceRebind && currentSink === sinkTarget) {
-              const bounceTarget = sinkTarget !== '' ? '' : alternateId;
-              if (bounceTarget !== null) {
-                await audioWithSink.setSinkId(bounceTarget).catch(() => {});
-              }
-            }
-            await audioWithSink.setSinkId(sinkTarget);
-          } catch {
-            if (sinkTarget !== '') {
-              await audioWithSink.setSinkId('').catch(() => {});
-            }
-          }
-        }
+      if (typeof audioWithSink.setSinkId === 'function' && (audioWithSink.sinkId ?? '') !== sinkTarget) {
+        await audioWithSink.setSinkId(sinkTarget).catch(async () => {
+          if (sinkTarget !== '') await audioWithSink.setSinkId('').catch(() => {});
+        });
       }
     }
   }
@@ -2058,7 +1883,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const next = outputDeviceId || 'default';
     set({ outputDeviceId: next });
     saveSettings(get());
-    await applyOutputDevice(next, true);
+    await applyOutputDevice(next);
     void refreshHardwareAudioStatus();
   },
 
@@ -3060,34 +2885,7 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
   qualityMonitor.reset(claimedLossless);
   loggedUpsampleForId = null;
   ensureQualityMonitorLoop();
-  const targetVideoId = nowPlaying.videoId;
-  void refreshHardwareAudioStatus().then((hwStatus) => {
-    if (usePlayer.getState().nowPlaying?.videoId !== targetVideoId) return;
-    void syncHardwareSampleRate(track.stream.sampleRateHz, claimedLossless);
-    if (usePlayer.getState().exclusiveAudioMode) {
-      void syncExclusiveAudioMode(true);
-    }
-    const isWired = !isWirelessAppleOrBluetooth(hwStatus);
-    const isHiRes = (track.stream.sampleRateHz ?? 0) >= 48_000 || (track.stream.bitDepth ?? 0) >= 24;
-    const isAtmos = /eac3|ec3|atmos/i.test(track.stream.codec ?? '');
-    if (
-      (claimedLossless || isAtmos) &&
-      track.stream.mode === 'addon' &&
-      track.stream.nativeUrl &&
-      hasAudioCapability() &&
-      ((isWired && (!usePlayer.getState().automix || isHiRes)) || isAtmos)
-    ) {
-      void playNativeTrack(track.stream.nativeUrl, {
-        sampleRateHz: track.stream.sampleRateHz ?? undefined,
-        durationSec: nowPlaying.durationSec || undefined,
-      }).then((started) => {
-        if (started && usePlayer.getState().nowPlaying?.videoId === targetVideoId) {
-          decks?.[active]?.audio.pause();
-          usePlayer.setState({ status: 'playing' });
-        }
-      });
-    }
-  });
+  void refreshHardwareAudioStatus();
   silenceDetector.reset();
   silenceSkipping = false;
   applyPlaybackRate();

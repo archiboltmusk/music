@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, AudioWaveform, CloudRain, Disc3, FastForward, Gauge, Globe, Headphones, ListMusic, Lock, Moon, Sliders, Speaker, Timer, Upload, Volume2, Zap } from 'lucide-react';
+import { AudioLines, AudioWaveform, Disc3, FastForward, Gauge, Globe, ListMusic, Sliders, Speaker, Upload, Volume2 } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { getBridge } from '@/extension/bridge';
-import { useExtension } from '@/extension/useExtension';
-import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, pauseForSleep, refreshHardwareAudioStatus, resetDeviceProfile, usePlayer } from '@/state/player';
+import { CROSSFADE_CHOICES, PLAYBACK_SPEED_CHOICES, getActiveDeviceProfileInfo, refreshHardwareAudioStatus, usePlayer } from '@/state/player';
 import { AUTOMIX_BLEND_OPTIONS } from '@/playback/automix/choices';
 import type { AutomixOutroMode } from '@/playback/automix/analysis/outroClassifier';
-import { AMBIENCE_SOUNDS, formatFocusCountdown, POMODORO_PRESETS, useFocusAmbience, type AmbienceSoundId } from '@/playback/ambience';
 import { EQ_BAND_FREQUENCIES, EQ_PRESETS, type EqPresetId } from '@/playback/dsp/audioDsp';
 import { parseAutoEqText } from '@/playback/dsp/autoeqImport';
 import { isInvidiousFallbackEnabled, setInvidiousFallbackEnabled } from '@/playback/youtube/resolver';
@@ -33,16 +31,8 @@ export default function PlaybackSettingsPage() {
   const eqEnabled = usePlayer((s) => s.eqEnabled);
   const eqPreset = usePlayer((s) => s.eqPreset);
   const eqBands = usePlayer((s) => s.eqBands);
-  const crossfeed = usePlayer((s) => s.crossfeed);
-  const spatialStage = usePlayer((s) => s.spatialStage);
-  const nightMode = usePlayer((s) => s.nightMode);
   const playbackSpeed = usePlayer((s) => s.playbackSpeed);
-  const skipSilence = usePlayer((s) => s.skipSilence);
   const outputDeviceId = usePlayer((s) => s.outputDeviceId);
-  const bitPerfectMode = usePlayer((s) => s.bitPerfectMode);
-  const autoSampleRateSwitch = usePlayer((s) => s.autoSampleRateSwitch);
-  const exclusiveAudioMode = usePlayer((s) => s.exclusiveAudioMode);
-  const autoAirPodsEq = usePlayer((s) => s.autoAirPodsEq);
   const {
     setAutoplay,
     setCrossfade,
@@ -54,38 +44,13 @@ export default function PlaybackSettingsPage() {
     setEqEnabled,
     setEqPreset,
     setEqBand,
-    setCrossfeed,
-    setSpatialStage,
-    setNightMode,
     setPlaybackSpeed,
-    setSkipSilence,
     setOutputDeviceId,
-    setBitPerfectMode,
-    setAutoSampleRateSwitch,
-    setExclusiveAudioMode,
-    setAutoAirPodsEq,
   } = usePlayer.getState();
-  const ext = useExtension();
-  const hasAudioHardware = ext.state === 'present' && ext.extension.info.capabilities.includes('audio');
   const automixWarning = useTurnOnAutomix();
   const autoEqInputRef = useRef<HTMLInputElement>(null);
   const [invidiousFallback, setInvidiousFallback] = useState(() => isInvidiousFallbackEnabled());
-  const [profileRevision, setProfileRevision] = useState(0);
-  void profileRevision;
-  const profileInfo = getActiveDeviceProfileInfo();
-
-  const ambienceSound = useFocusAmbience((s) => s.sound);
-  const ambienceVolume = useFocusAmbience((s) => s.volume);
-  const pomodoroMinutes = useFocusAmbience((s) => s.pomodoroMinutes);
-  const pomodoroEndsAt = useFocusAmbience((s) => s.pomodoroEndsAt);
-  const pauseMusicOnFinish = useFocusAmbience((s) => s.pauseMusicOnFinish);
-  const { setSound: setAmbienceSound, setVolume: setAmbienceVolume, setPomodoroMinutes, setPauseMusicOnFinish, startPomodoro, stopPomodoro } = useFocusAmbience.getState();
-  const [focusNow, setFocusNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (pomodoroEndsAt === null) return;
-    const id = setInterval(() => setFocusNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [pomodoroEndsAt]);
+  const [, setProfileRevision] = useState(0);
 
   const [outputDevices, setOutputDevices] = useState<Array<{ value: string; label: string }>>([
     { value: 'default', label: 'System Default' },
@@ -258,77 +223,44 @@ export default function PlaybackSettingsPage() {
           />
         </section>
 
-        <h2 className="mt-2 px-1 type-title-3 text-secondary">Audio & DSP</h2>
+        <h2 className="mt-2 px-1 type-title-3 text-secondary">Output & Equalizer</h2>
         <section className={settingsUi.group}>
-          {(hasAudioHardware || profileInfo.deviceName) && (
-            <div className={settingsUi.controlRow}>
-              <span className={settingsUi.rowIcon} aria-hidden="true">
-                <Speaker size={18} />
-              </span>
-              <span className="min-w-0 flex-1 flex flex-col">
-                <span className="type-title-3 text-primary">
-                  {profileInfo.deviceName ?? 'System Output'}
-                  {profileInfo.sampleRateHz ? ` · ${Math.round(profileInfo.sampleRateHz / 100) / 10} kHz` : ''}
-                </span>
-                <span className="type-footnote text-secondary">
-                  {profileInfo.hasCustomProfile
-                    ? 'Custom per-device DSP & CoreAudio profile saved automatically.'
-                    : 'Default profile — DSP, EQ & Exclusive changes auto-save for this device.'}
-                </span>
-              </span>
-              {profileInfo.hasCustomProfile && profileInfo.deviceName && (
-                <button
-                  type="button"
-                  className="cursor-pointer rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-subhead-emphasized text-primary hover:bg-white/[0.12]"
-                  onClick={() => {
-                    resetDeviceProfile(profileInfo.deviceName!);
-                    setProfileRevision((r) => r + 1);
-                    toast(`Reset profile for ${profileInfo.deviceName}`);
-                  }}
-                >
-                  Reset Profile
-                </button>
-              )}
-            </div>
-          )}
+          <label className={settingsUi.controlRow}>
+            <span className={settingsUi.rowIcon} aria-hidden="true">
+              <Speaker size={18} />
+            </span>
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="type-title-3 text-primary">Audio Output Device</span>
+              <span className="type-footnote text-secondary">Route playback to your headphones, DAC, or speakers.</span>
+            </span>
+            <Select<string>
+              label="Audio Output Device"
+              value={outputDevices.some((d) => d.value === outputDeviceId) ? outputDeviceId : 'default'}
+              options={outputDevices}
+              onChange={(id) => void setOutputDeviceId(id)}
+            />
+          </label>
+          <label className={settingsUi.controlRow}>
+            <span className={settingsUi.rowIcon} aria-hidden="true">
+              <FastForward size={18} />
+            </span>
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="type-title-3 text-primary">Playback Speed</span>
+              <span className="type-footnote text-secondary">Adjust tempo from 0.5× to 2.0× without changing pitch.</span>
+            </span>
+            <Select<number>
+              label="Playback Speed"
+              value={playbackSpeed}
+              options={PLAYBACK_SPEED_CHOICES.map((speed) => ({ value: speed, label: `${speed}×` }))}
+              onChange={setPlaybackSpeed}
+            />
+          </label>
           <Toggle
-            label="Bit-Perfect Direct Mode"
-            detail="Bypasses EQ, crossfeed, spatial stage, night mode, loudness leveling, skip silence, and crossfade/AutoMix, locking speed at 1.0× and routing volume to hardware DAC when supported."
-            icon={<Zap size={18} />}
-            checked={bitPerfectMode}
-            onChange={setBitPerfectMode}
-          />
-          {hasAudioHardware && (
-            <>
-              <Toggle
-                label="Auto Sample-Rate Switching"
-                detail="Automatically switches your macOS CoreAudio DAC sample rate (e.g., 44.1 / 96 / 192 kHz) to match lossless tracks."
-                icon={<Disc3 size={18} />}
-                checked={autoSampleRateSwitch}
-                onChange={setAutoSampleRateSwitch}
-              />
-              <Toggle
-                label="Exclusive DAC Mode (Hog Mode)"
-                detail="Grants BitChord exclusive CoreAudio access to your output device, bypassing the macOS system mixer."
-                icon={<Lock size={18} />}
-                checked={exclusiveAudioMode}
-                onChange={setExclusiveAudioMode}
-              />
-            </>
-          )}
-          <Toggle
-            label="10-Band Equalizer & AutoEQ"
-            detail="Real-time parametric EQ with Harman-target headphone correction profiles."
+            label="10-Band Equalizer"
+            detail="Real-time parametric EQ for tuning bass, mids, and treble."
             icon={<Sliders size={18} />}
             checked={eqEnabled}
             onChange={setEqEnabled}
-          />
-          <Toggle
-            label="Auto-apply AirPods AutoEQ"
-            detail="Automatically applies Harman-target AutoEQ and Crossfeed when AirPods are connected, without overwriting custom EQ presets."
-            icon={<Headphones size={18} />}
-            checked={autoAirPodsEq}
-            onChange={setAutoAirPodsEq}
           />
           {eqEnabled && (
             <>
@@ -414,148 +346,6 @@ export default function PlaybackSettingsPage() {
               </div>
             </>
           )}
-          <Toggle
-            label="Headphone Crossfeed"
-            detail="Blends a subtle 0.3 ms delayed low-pass signal across channels to reduce fatigue."
-            icon={<Headphones size={18} />}
-            checked={crossfeed}
-            onChange={setCrossfeed}
-          />
-          <Toggle
-            label="Spatial Stage"
-            detail="Binaural room virtualizer that widens stereo imaging for speakers and headphones."
-            icon={<Speaker size={18} />}
-            checked={spatialStage}
-            onChange={setSpatialStage}
-          />
-          <Toggle
-            label="Night Mode"
-            detail="Gentle dynamic compression that keeps quiet details audible and tames loud peaks."
-            icon={<Moon size={18} />}
-            checked={nightMode}
-            onChange={setNightMode}
-          />
-          <label className={settingsUi.controlRow}>
-            <span className={settingsUi.rowIcon} aria-hidden="true">
-              <FastForward size={18} />
-            </span>
-            <span className="min-w-0 flex-1 flex flex-col">
-              <span className="type-title-3 text-primary">Playback Speed</span>
-              <span className="type-footnote text-secondary">Adjust tempo from 0.5× to 2.0× without changing pitch.</span>
-            </span>
-            <Select<number>
-              label="Playback Speed"
-              value={playbackSpeed}
-              options={PLAYBACK_SPEED_CHOICES.map((speed) => ({ value: speed, label: `${speed}×` }))}
-              onChange={setPlaybackSpeed}
-            />
-          </label>
-          <Toggle
-            label="Skip Silence"
-            detail="Fast-forwards through extended silent sections in spoken word, podcasts, or live intros."
-            icon={<AudioWaveform size={18} />}
-            checked={skipSilence}
-            onChange={setSkipSilence}
-          />
-          <label className={settingsUi.controlRow}>
-            <span className={settingsUi.rowIcon} aria-hidden="true">
-              <Speaker size={18} />
-            </span>
-            <span className="min-w-0 flex-1 flex flex-col">
-              <span className="type-title-3 text-primary">Audio Output Device</span>
-              <span className="type-footnote text-secondary">Route playback directly to a DAC, headphones, or external speakers.</span>
-            </span>
-            <Select<string>
-              label="Audio Output Device"
-              value={outputDevices.some((d) => d.value === outputDeviceId) ? outputDeviceId : 'default'}
-              options={outputDevices}
-              onChange={(id) => void setOutputDeviceId(id)}
-            />
-          </label>
-        </section>
-
-        <h2 className="mt-2 px-1 type-title-3 text-secondary">Focus & Ambient Soundscape</h2>
-        <section className={settingsUi.group}>
-          <label className={settingsUi.controlRow}>
-            <span className={settingsUi.rowIcon} aria-hidden="true">
-              <CloudRain size={18} />
-            </span>
-            <span className="min-w-0 flex-1 flex flex-col">
-              <span className="type-title-3 text-primary">Ambient Layer</span>
-              <span className="type-footnote text-secondary">Procedural rain, brown noise, or café murmur layered beneath your music.</span>
-            </span>
-            <Select<AmbienceSoundId>
-              label="Ambient Layer"
-              value={ambienceSound}
-              options={AMBIENCE_SOUNDS.map((s) => ({ value: s.id, label: s.label }))}
-              onChange={setAmbienceSound}
-            />
-          </label>
-          {ambienceSound !== 'off' && (
-            <div className={settingsUi.controlRow}>
-              <span className={settingsUi.rowIcon} aria-hidden="true">
-                <Volume2 size={18} />
-              </span>
-              <span className={settingsUi.rowLabel}>Ambient Volume</span>
-              <div className="flex items-center gap-3">
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={ambienceVolume}
-                  aria-label="Ambient Volume"
-                  onChange={(e) => setAmbienceVolume(Number(e.target.value))}
-                  className="w-28 cursor-pointer accent-key"
-                />
-                <span className="w-9 text-right type-footnote tabular-nums text-secondary">{Math.round(ambienceVolume * 100)}%</span>
-              </div>
-            </div>
-          )}
-          <div className={settingsUi.controlRow}>
-            <span className={settingsUi.rowIcon} aria-hidden="true">
-              <Timer size={18} />
-            </span>
-            <span className="min-w-0 flex-1 flex flex-col">
-              <span className="type-title-3 text-primary">
-                Focus Timer {pomodoroEndsAt !== null ? `· ${formatFocusCountdown(pomodoroEndsAt - focusNow)}` : ''}
-              </span>
-              <span className="type-footnote text-secondary">Pomodoro session countdown for deep study or work.</span>
-            </span>
-            <div className="flex items-center gap-2">
-              <Select<number>
-                label="Focus Duration"
-                value={pomodoroMinutes}
-                options={POMODORO_PRESETS.map((m) => ({ value: m, label: `${m} min` }))}
-                onChange={setPomodoroMinutes}
-              />
-              <button
-                type="button"
-                className="cursor-pointer rounded-pill bg-pill-bg px-3.5 py-1.5 type-subhead-emphasized text-pill hover:opacity-90"
-                onClick={() => {
-                  if (pomodoroEndsAt !== null) {
-                    stopPomodoro();
-                    toast('Focus timer stopped');
-                  } else {
-                    startPomodoro(pomodoroMinutes, () => {
-                      toast('Focus session complete!');
-                      if (useFocusAmbience.getState().pauseMusicOnFinish) pauseForSleep();
-                    });
-                    toast(`Focus timer started (${pomodoroMinutes} min)`);
-                  }
-                }}
-              >
-                {pomodoroEndsAt !== null ? 'Stop' : 'Start'}
-              </button>
-            </div>
-          </div>
-          <Toggle
-            label="Pause Music When Focus Ends"
-            detail="Automatically pause playback when the Pomodoro timer reaches 00:00."
-            icon={<Moon size={18} />}
-            checked={pauseMusicOnFinish}
-            onChange={setPauseMusicOnFinish}
-          />
         </section>
 
         {automix && (
