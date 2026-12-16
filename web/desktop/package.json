@@ -26,5 +26,8 @@
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.0.4"
+  },
+  "dependencies": {
+    "webtorrent": "^3.0.21"
   }
 }

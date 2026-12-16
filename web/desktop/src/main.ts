@@ -1,6 +1,7 @@
 // First: the `browser` global the extension's lib code expects.
 import { chromeUserAgent, EXTENSION_ORIGIN, extensionStorage, setTabsHost } from './browserShim';
 
+import { resolveMagnetStream } from './torrentStream';
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, powerMonitor, powerSaveBlocker, protocol, screen, session, systemPreferences } from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
@@ -652,6 +653,10 @@ app.whenReady().then(async () => {
   // Dedicated config/playback.json for resuming the last played song and its timestamp.
   ipcMain.handle('bitchord-playback:get', (event) => (fromPage(event) ? playbackGet() : null));
   ipcMain.handle('bitchord-playback:set', (event, state: unknown) => (fromPage(event) ? playbackSet(state) : null));
+  ipcMain.handle('bitchord-p2p:resolve-magnet', async (event, magnetUri: unknown) => {
+    if (!fromPage(event) || typeof magnetUri !== 'string') return null;
+    return resolveMagnetStream(magnetUri);
+  });
   ipcMain.on('bitchord-playback:save-now', (event, state: unknown) => {
     if (fromPage(event)) playbackSaveNow(state);
   });
