@@ -205,6 +205,9 @@ export const addonsEditor = {
   setPickedQuality(id: string, picked: string | null) {
     publish(useAddons.getState().sources.map((s) => (s.id === id ? { ...s, pickedQuality: picked } : s)));
   },
+  reorder(next: AddonConfig[]) {
+    publish(next);
+  },
   /** Moves [id] one place up (-1) or down (+1): the order they're asked in. */
   move(id: string, by: -1 | 1) {
     const list = [...useAddons.getState().sources];

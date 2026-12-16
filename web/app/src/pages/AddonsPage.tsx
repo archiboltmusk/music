@@ -32,6 +32,7 @@ import {
   type AddonCapability,
   type RegistryExtension,
 } from '@/addons/registry';
+import { getAddonHitStats, sortAddonsByPerformance } from '@/addons/resolve';
 import {
   addonName,
   addonsEditor,
@@ -163,7 +164,47 @@ export default function AddonsPage() {
               Original in the song’s menu do it by hand.
             </p>
 
-            <h2 className={settingsUi.sectionHeader}>Your Addons</h2>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className={settingsUi.sectionHeader}>Your Addons</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                {sources.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addonsEditor.reorder(sortAddonsByPerformance(sources));
+                      toast('Optimized addon order by hit rate');
+                    }}
+                    className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+                  >
+                    Optimize Order
+                  </button>
+                )}
+                {sources.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pack = sources.map((s) => ({
+                        label: s.label,
+                        baseUrl: s.baseUrl,
+                        enabled: s.enabled,
+                        pickedQuality: s.pickedQuality,
+                      }));
+                      const blob = new Blob([JSON.stringify({ addons: pack }, null, 2)], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'music-addons-pack.json';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      toast('Exported addon pack');
+                    }}
+                    className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+                  >
+                    Export Pack
+                  </button>
+                )}
+              </div>
+            </div>
             <section className={settingsUi.group}>
               {loaded && sources.map((source, i) => <AddonRow key={source.id} source={source} first={i === 0} last={i === sources.length - 1} />)}
               <AddAddon />
@@ -213,7 +254,12 @@ function AddonRow({ source, first, last }: { source: AddonConfig; first: boolean
     staleTime: 60_000,
     enabled: source.enabled,
   });
-  const line = source.enabled ? healthLine(health.data, health.isFetching) : { text: 'Off', tone: 'text-secondary' };
+  const stats = getAddonHitStats(source.id);
+  const baseLine = source.enabled ? healthLine(health.data, health.isFetching) : { text: 'Off', tone: 'text-secondary' };
+  const line =
+    source.enabled && stats && stats.hits + stats.misses >= 2
+      ? { ...baseLine, text: `${baseLine.text} · ${stats.hitRatePct}% hit` }
+      : baseLine;
   const dot = !source.enabled
     ? 'bg-tertiary'
     : health.data?.kind === 'ok'

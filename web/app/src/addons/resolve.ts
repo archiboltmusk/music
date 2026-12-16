@@ -128,7 +128,21 @@ async function openable(
     onReject?.(refusal);
     return null;
   }
-  const probe = await probeStreamUrl(url, answer.transport, undefined, answer.headers);
+  let streamHeaders = answer.headers ?? null;
+  let probe = await probeStreamUrl(url, answer.transport, undefined, streamHeaders);
+  if (!probe.ok && /403/.test(probe.reason ?? '') && !streamHeaders?.Referer && !streamHeaders?.referer) {
+    try {
+      const originReferer = `${new URL(source.baseUrl).origin}/`;
+      const retryHeaders = { ...(streamHeaders ?? {}), Referer: originReferer };
+      const retryProbe = await probeStreamUrl(url, answer.transport, undefined, retryHeaders);
+      if (retryProbe.ok) {
+        probe = retryProbe;
+        streamHeaders = retryHeaders;
+      }
+    } catch {
+      // Ignore malformed baseUrl.
+    }
+  }
   if (!probe.ok) {
     trackLog.w(`${name}: pre-flight probe rejected ${trackId} (${probe.reason ?? 'unusable'}); passing`);
     onReject?.(`Probe rejected (${probe.reason ?? 'unusable'})`);
@@ -155,7 +169,7 @@ async function openable(
     sourceName: name,
     trackId,
     belowRequest: false,
-    headers: answer.headers ?? null,
+    headers: streamHeaders,
   };
 }
 
@@ -396,6 +410,23 @@ const hitCache = loadPersistedMap<string>(HIT_CACHE_KEY);
 /** Tracks per-addon hit/miss counts so reliable, fast addons lead future races. */
 const addonHitStats = loadPersistedMap<{ hits: number; misses: number }>(HIT_STATS_KEY);
 
+export function getAddonHitStats(configId: string): { hits: number; misses: number; hitRatePct: number } | null {
+  const s = addonHitStats.get(configId);
+  if (!s || s.hits + s.misses < 1) return null;
+  return { ...s, hitRatePct: Math.round((s.hits / (s.hits + s.misses)) * 100) };
+}
+
+export function sortAddonsByPerformance(sources: readonly AddonConfig[]): AddonConfig[] {
+  return [...sources].sort((a, b) => {
+    if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+    const sa = addonHitStats.get(a.id);
+    const sb = addonHitStats.get(b.id);
+    const scoreA = (sa ? sa.hits * 15 - sa.misses * 6 : 0) - ((probeFailureCooldowns.get(a.id) ?? 0) > Date.now() ? 100 : 0);
+    const scoreB = (sb ? sb.hits * 15 - sb.misses * 6 : 0) - ((probeFailureCooldowns.get(b.id) ?? 0) > Date.now() ? 100 : 0);
+    return scoreB - scoreA;
+  });
+}
+
 function hitCacheKey(target: MatchTarget): string {
   const isrc = target.isrc?.trim().toUpperCase();
   if (isrc) return `isrc:${isrc}`;
@@ -542,10 +573,19 @@ export async function addonStreamFor(
     return best;
   };
 
-  const runs = sources.map((source) => {
+  const runs = sources.map((source, idx) => {
     const name = addonName(source);
-    return Promise.race([
-      matchAndStream(source, target, raceController.signal, (status, detail) => {
+    const waveDelayMs = idx >= 4 ? 750 : 0;
+    const startMatch = async () => {
+      if (waveDelayMs > 0) {
+        await new Promise<void>((res) => {
+          if (raceController.signal.aborted) return res();
+          const t = setTimeout(res, waveDelayMs);
+          raceController.signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true });
+        });
+        if (raceController.signal.aborted) return null;
+      }
+      return matchAndStream(source, target, raceController.signal, (status, detail) => {
         attempts.set(source.id, {
           configId: source.id,
           sourceName: name,
@@ -553,7 +593,10 @@ export async function addonStreamFor(
           detail,
           latencyMs: Math.round(performance.now() - startedAt),
         });
-      }).catch(() => null),
+      }).catch(() => null);
+    };
+    return Promise.race([
+      startMatch(),
       new Promise<null>((resolve) =>
         setTimeout(() => {
           if (!attempts.has(source.id)) {
