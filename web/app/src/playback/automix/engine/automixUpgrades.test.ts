@@ -246,7 +246,7 @@ describe('fallback outro durations & AutoDJ outroMode invalidation', () => {
         current: () => null,
         next: () => null,
         loadBack: async () => false,
-        handoff: () => {},
+        handoff: () => true,
         finished: () => {},
         loopDecks: async () => {
           throw new Error('unused');

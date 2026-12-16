@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { getP2PSettings, parseMagnetUri, saveP2PSettings, type P2PSettings } from '@/addons/p2pMagnet';
+import { getFlacoraEnabled, setFlacoraEnabled } from '@/addons/flacora';
 import {
   CheckCircle2,
   ChevronDown,
@@ -519,7 +520,10 @@ function ExtensionSettingsDialog({ extId, name, onClose }: { extId: string; name
                 <select
                   className={dialogField}
                   value={values[field.key] ?? ''}
-                  onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.currentTarget.value }))}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    setValues((prev) => ({ ...prev, [field.key]: val }));
+                  }}
                 >
                   {field.options.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -535,7 +539,10 @@ function ExtensionSettingsDialog({ extId, name, onClose }: { extId: string; name
                   placeholder={field.defaultValue !== undefined ? String(field.defaultValue) : `Enter ${field.key}`}
                   autoComplete="off"
                   spellCheck={false}
-                  onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.currentTarget.value }))}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    setValues((prev) => ({ ...prev, [field.key]: val }));
+                  }}
                 />
               )}
             </label>
@@ -549,7 +556,10 @@ function ExtensionSettingsDialog({ extId, name, onClose }: { extId: string; name
                 value={values[key] ?? ''}
                 autoComplete="off"
                 spellCheck={false}
-                onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.currentTarget.value }))}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  setValues((prev) => ({ ...prev, [key]: val }));
+                }}
               />
             </label>
           ))}
@@ -838,6 +848,11 @@ function ExtensionStoreView({
   };
 
   const [p2p, setP2P] = useState<P2PSettings>(() => getP2PSettings());
+  const [flacoraEnabled, setFlacora] = useState<boolean>(() => getFlacoraEnabled());
+  const updateFlacora = (on: boolean) => {
+    setFlacora(on);
+    setFlacoraEnabled(on);
+  };
   const updateP2P = (patch: Partial<P2PSettings>) => {
     setP2P((prev) => {
       const next = { ...prev, ...patch };
@@ -859,6 +874,7 @@ function ExtensionStoreView({
             { label: 'Gaana', badge: 'Regional', checked: gaanaAudio, onChange: setGaanaAudio },
             { label: 'SoundCloud', badge: 'Indie & Remixes', checked: soundcloudAudio, onChange: setSoundcloudAudio },
             { label: 'Internet Archive', badge: 'Live & FLAC', checked: archiveAudio, onChange: setArchiveAudio },
+            { label: 'Flacora', badge: 'Lossless FLAC', checked: flacoraEnabled, onChange: updateFlacora },
           ].map((item) => (
             <label
               key={item.label}
