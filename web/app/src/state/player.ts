@@ -3075,7 +3075,7 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
       track.stream.mode === 'addon' &&
       track.stream.nativeUrl &&
       hasAudioCapability() &&
-      (!usePlayer.getState().automix || isAtmos || (isWired && isHiRes))
+      ((isWired && (!usePlayer.getState().automix || isHiRes)) || isAtmos)
     ) {
       void playNativeTrack(track.stream.nativeUrl, {
         sampleRateHz: track.stream.sampleRateHz ?? undefined,

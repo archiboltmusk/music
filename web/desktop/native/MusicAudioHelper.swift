@@ -757,7 +757,11 @@ private final class NativePlaybackEngine: @unchecked Sendable {
       let transport = getTransportType(deviceId)
       if transport == "bluetooth" || transport == "airplay" {
         let actual = getNominalSampleRate(deviceId)
-        if actual > 0 { targetRate = actual }
+        if actual >= 44100 {
+          targetRate = actual
+        } else {
+          targetRate = 44100
+        }
         bitExact = abs(targetRate - requestedRate) < 1.0
       } else {
         let supported = getAvailableSampleRates(deviceId)
