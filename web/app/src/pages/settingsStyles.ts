@@ -3,7 +3,7 @@
  * Extension, Settings, Discord and Listen Together pages.
  */
 
-const row = 'relative flex items-center justify-between px-4 py-[14px] type-title-3 hairline-[16px] transition-colors duration-150 hover:bg-white/5';
+const row = 'relative flex items-center justify-between px-4 py-[14px] type-title-3 hairline-[16px] transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09]';
 const integration = 'relative grid items-center gap-x-3 px-4 py-[11px] type-title-3 hairline-[52px]';
 const fieldLook = 'rounded-[10px] border-0 bg-quaternary px-3 py-[7px] type-body text-primary shadow-[inset_0_1px_2px_rgb(0_0_0/0.12)] outline-none placeholder:text-tertiary focus-visible:ring-2 focus-visible:ring-key/60';
 const field = `w-[220px] flex-none ${fieldLook}`;
@@ -12,7 +12,7 @@ export const settingsUi = {
   /** The page title and its rows as one column, centred in the page. */
   centered: 'mx-auto max-w-[calc(640px+2*var(--body-gutter))]',
   body: 'mx-(--body-gutter) mt-5 mb-[120px] max-w-[640px]',
-  group: 'overflow-hidden rounded-[14px] bg-quinary shadow-[0_4px_20px_rgb(0_0_0/0.18)] ring-1 ring-white/10',
+  group: 'overflow-hidden rounded-[14px] bg-quinary shadow-[inset_0_0.5px_0_rgba(255,255,255,0.20),0_4px_20px_rgb(0_0_0/0.18)] ring-1 ring-white/[0.12]',
   sectionHeader: 'mx-4 mt-8 mb-2 type-subhead-emphasized uppercase text-secondary tracking-[0.12em] opacity-80',
   sectionHeaderFirst: 'mx-4 mt-0 mb-2 type-subhead-emphasized uppercase text-secondary tracking-[0.12em] opacity-80',
   footer: 'mx-4 mt-2 type-callout text-secondary',

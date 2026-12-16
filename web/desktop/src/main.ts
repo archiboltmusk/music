@@ -306,12 +306,13 @@ function createMainWindow(): void {
     minHeight: 560,
     title: 'Music',
     show: false,
-    backgroundColor: '#000000',
+    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#000000',
     autoHideMenuBar: true,
     frame: false,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
       ? {
+          transparent: true,
           trafficLightPosition: { x: 22, y: 22 },
           vibrancy: 'under-window' as const,
           visualEffectState: 'active' as const,

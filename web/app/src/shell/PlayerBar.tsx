@@ -148,7 +148,7 @@ export function PlayerBar() {
         <div
           data-pill-catching={catching || undefined}
           onAnimationEnd={() => setCatching(false)}
-          className={`glass-pill group/pill relative size-full rounded-pill border border-white/[0.1] px-3 @[560px]/pill:px-4 shadow-[0_12px_36px_rgb(0_0_0/0.42)] ${
+          className={`glass-pill group/pill relative size-full rounded-pill border border-white/[0.16] px-3 @[560px]/pill:px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_14px_40px_rgb(0_0_0/0.46)] ${
             hidden ? 'pointer-events-none invisible' : 'pointer-events-auto visible'
           } ${hasTrack ? 'cursor-pointer' : ''}`}
           style={{
