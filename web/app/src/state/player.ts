@@ -1256,7 +1256,9 @@ function ensureAutomix(): Promise<AutomixGraph | null> {
       (snap) => usePlayer.setState({ automixState: snap }),
       {
         sampleRate:
-          lastHardwareStatus?.supported && lastHardwareStatus.nominalSampleRateHz > 0
+          lastHardwareStatus?.supported &&
+          !isWirelessAppleOrBluetooth(lastHardwareStatus) &&
+          lastHardwareStatus.nominalSampleRateHz >= 44100
             ? lastHardwareStatus.nominalSampleRateHz
             : undefined,
       },

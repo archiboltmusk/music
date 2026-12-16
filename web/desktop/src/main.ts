@@ -63,6 +63,8 @@ app.userAgentFallback = chromeUserAgent();
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Allow Web Audio AudioContext to start/resume immediately on app launch without a user gesture.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // `gc()` for the page (web/app/src/lib/gc.ts): Automix lets go of ~90 MB
 // decodes that an otherwise quiet music player can leave uncollected for
