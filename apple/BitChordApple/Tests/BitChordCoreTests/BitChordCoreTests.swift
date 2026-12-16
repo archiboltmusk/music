@@ -1,3 +1,4 @@
+import BitChordCarPlay
 import BitChordCore
 import BitChordNative
 import Foundation
@@ -140,6 +141,58 @@ struct BitChordCoreTests {
         #expect(engine.currentTrack?.id == "t1")
         engine.playNext()
         #expect(engine.currentTrack?.id == "t2")
+        #expect(engine.isPlaying == true)
+    }
+
+    @Test("NowPlayingMetadata maps track and playback state accurately")
+    func nowPlayingMetadataMapping() {
+        let track = BitChordTrack(
+            id: "np1",
+            title: "Teardrop",
+            artist: "Massive Attack",
+            album: "Mezzanine",
+            durationSec: 329,
+            sampleRateHz: 96000,
+            bitDepth: 24,
+            formatName: "FLAC"
+        )
+        let playing = NowPlayingMetadata.from(track: track, elapsedSec: 42.5, durationSec: 0, isPlaying: true)
+        #expect(playing.title == "Teardrop")
+        #expect(playing.artist == "Massive Attack")
+        #expect(playing.album == "Mezzanine")
+        #expect(playing.durationSec == 329)
+        #expect(playing.elapsedSec == 42.5)
+        #expect(playing.playbackRate == 1.0)
+
+        let paused = NowPlayingMetadata.from(track: track, elapsedSec: -5, durationSec: 330, isPlaying: false)
+        #expect(paused.elapsedSec == 0)
+        #expect(paused.durationSec == 330)
+        #expect(paused.playbackRate == 0.0)
+    }
+
+    @Test("CarPlay coordinator builds library/queue sections and starts playback on selection")
+    @MainActor
+    func carPlayCoordinatorBrowseAndSelect() {
+        let engine = BitChordAudioEngine()
+        let library = BitChordLibraryStore()
+        let trackA = BitChordTrack(id: "cp1", title: "First", artist: "Artist 1", durationSec: 180)
+        let trackB = BitChordTrack(id: "cp2", title: "Second", artist: "Artist 2", durationSec: 210)
+        engine.setQueue([trackA, trackB], startIndex: 0)
+
+        let coord = BitChordCarPlayCoordinator(engine: engine, library: library)
+        let libSections = coord.librarySections()
+        #expect(libSections.first?.id == "now-playing")
+        #expect(libSections.first?.items.first?.track?.id == "cp1")
+
+        let queueSections = coord.queueSections()
+        #expect(queueSections.count == 1)
+        #expect(queueSections[0].items.count == 2)
+        #expect(queueSections[0].items[0].title.hasPrefix("▶ "))
+
+        let secondItem = queueSections[0].items[1]
+        let didSelect = coord.selectQueueItem(secondItem)
+        #expect(didSelect == true)
+        #expect(engine.currentTrack?.id == "cp2")
         #expect(engine.isPlaying == true)
     }
 }

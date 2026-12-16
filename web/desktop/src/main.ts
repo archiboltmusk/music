@@ -25,6 +25,7 @@ import { configFlush, configGet, configSet } from './configStore';
 import { disposeWatchedFolders, initWatchedFolders, listWatchedFolderState, pickWatchedFolder, removeWatchedFolder, rescanWatchedFolders } from './localFolders';
 import { disposeLyricsOverlay, toggleLyricsOverlay, updateLyricsOverlay, type LyricsOverlayPayload } from './lyricsOverlay';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
+import { startConnectServer } from './connectServer';
 import { fetchWebLyrics } from './webLyrics';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
 
@@ -77,6 +78,28 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let mainWindow: BrowserWindow | null = null;
 let thumbar: ThumbarController | null = null;
+let connectServer: ReturnType<typeof startConnectServer> | null = null;
+
+const connectStatus: Record<string, unknown> = {
+  hasTrack: false,
+  playing: false,
+  hasNext: false,
+  shuffle: false,
+  repeat: 'off',
+  title: null,
+  artist: null,
+  album: null,
+  artworkUrl: null,
+  durationSec: 0,
+  positionSec: 0,
+  playbackRate: 1,
+  format: null,
+  outputDevice: null,
+  sampleRateHz: null,
+  mood: null,
+  automix: false,
+  lyricLine: null,
+};
 
 // ---- The site, from the app's own files ------------------------------------------
 
@@ -692,7 +715,14 @@ app.whenReady().then(async () => {
     thumbar?.update(state);
     updateTrayPlayback(state);
     const normalized = normalizeThumbarState(state);
-    if (normalized) syncPowerSaveBlocker(normalized.playing);
+    if (normalized) {
+      syncPowerSaveBlocker(normalized.playing);
+      connectStatus.hasTrack = normalized.hasTrack;
+      connectStatus.playing = normalized.playing;
+      connectStatus.hasNext = normalized.hasNext;
+      connectStatus.shuffle = normalized.shuffle;
+      connectStatus.repeat = normalized.repeat;
+    }
   });
   ipcMain.on('bitchord-playback:now-playing', (event, rawMeta: unknown) => {
     if (!fromPage(event) || !rawMeta || typeof rawMeta !== 'object') return;
@@ -712,6 +742,20 @@ app.whenReady().then(async () => {
       automix?: boolean;
       lyricLine?: string | null;
     };
+    connectStatus.title = meta.title ?? null;
+    connectStatus.artist = meta.artist ?? null;
+    connectStatus.album = meta.album ?? null;
+    connectStatus.artworkUrl = meta.artworkUrl ?? null;
+    connectStatus.durationSec = meta.durationSec ?? 0;
+    connectStatus.positionSec = meta.positionSec ?? 0;
+    connectStatus.playing = Boolean(meta.playing);
+    connectStatus.playbackRate = meta.playbackRate ?? 1;
+    connectStatus.format = meta.format ?? null;
+    connectStatus.outputDevice = meta.outputDevice ?? null;
+    connectStatus.sampleRateHz = meta.sampleRateHz ?? null;
+    connectStatus.mood = meta.mood ?? null;
+    connectStatus.automix = Boolean(meta.automix);
+    connectStatus.lyricLine = meta.lyricLine ?? null;
     updateTrayPlayback(undefined, {
       title: meta.title ?? null,
       artist: meta.artist ?? null,
@@ -833,6 +877,33 @@ app.whenReady().then(async () => {
     });
   }
   registerGlobalMediaShortcuts();
+  connectServer = startConnectServer({
+    onAction: (action) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const isPlaying = Boolean(connectStatus.playing);
+      if (action === 'play') {
+        if (!isPlaying) mainWindow.webContents.send('bitchord-playback:thumbar-action', 'togglePlay');
+      } else if (action === 'pause') {
+        if (isPlaying) mainWindow.webContents.send('bitchord-playback:thumbar-action', 'togglePlay');
+      } else if (action === 'toggle') {
+        mainWindow.webContents.send('bitchord-playback:thumbar-action', 'togglePlay');
+      } else if (action === 'next') {
+        mainWindow.webContents.send('bitchord-playback:thumbar-action', 'next');
+      } else if (action === 'prev') {
+        mainWindow.webContents.send('bitchord-playback:thumbar-action', 'previous');
+      } else if (action === 'shuffle') {
+        mainWindow.webContents.send('bitchord-playback:thumbar-action', 'toggleShuffle');
+      } else if (action === 'repeat') {
+        mainWindow.webContents.send('bitchord-playback:thumbar-action', 'cycleRepeat');
+      }
+    },
+    onSeek: (positionSec) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bitchord-playback:remote-seek', positionSec);
+      }
+    },
+    getStatus: () => ({ ...connectStatus }),
+  });
   app.on('activate', showMainWindow);
 });
 
@@ -896,6 +967,8 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  connectServer?.close();
+  connectServer = null;
   globalShortcut.unregisterAll();
   disposeLyricsOverlay();
   disposeWatchedFolders();

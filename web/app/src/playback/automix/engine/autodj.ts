@@ -77,8 +77,8 @@ export interface AutomixHost {
   upcoming?(limit: number): QueuedTrack[];
   /** Loads [videoId] onto the back deck, paused. Resolves false if it can't play. */
   loadBack(videoId: string): Promise<boolean>;
-  /** The blend's midpoint: the incoming track becomes the one playing, as far as the app knows. */
-  handoff(): void;
+  /** The blend's midpoint: the incoming track becomes the one playing, as far as the app knows. Returns false if the queue moved. */
+  handoff(): boolean;
   /** The blend is over: the old deck can let go of its track. */
   finished(): void;
   /** BitChord: the two stretch decks the loop mix plays on (built on first use). */
@@ -320,8 +320,11 @@ export class AutoDJ {
   /** The outgoing track ran out before the midpoint (a stalled stream): hand over now. */
   forceHandoff(): boolean {
     if (!this.blend || this.blend.handedOff) return false;
+    if (!this.host.handoff()) {
+      this.cancel();
+      return false;
+    }
     this.blend.handedOff = true;
-    this.host.handoff();
     return true;
   }
 

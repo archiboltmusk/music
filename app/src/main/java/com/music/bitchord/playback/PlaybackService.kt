@@ -10006,14 +10006,15 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
 
-            // 5. Fallback to Quick Picks / Home shelves
+            // 5. Fallback to Quick Picks / Home playable tracks (never browsable folders)
             val fallbackSongs = try {
-                withTimeoutOrNull(2500L) {
-                    val home = YtMusicRepository.home().getOrNull()
-                    home?.shelves?.flatMap { shelf ->
-                        shelf.items.mapNotNull { it.toMediaItemOrNull() }
-                    }?.distinctBy { it.mediaId }
-                } ?: emptyList()
+                cachedQuickPicksSongs().takeIf { it.isNotEmpty() }?.map { it.toMediaItem() }
+                    ?: withTimeoutOrNull(2500L) {
+                        val home = cachedHomeFeed()
+                        home?.shelves?.flatMap { shelf ->
+                            shelf.items.mapNotNull { it.toSongOrNull()?.toMediaItem() }
+                        }?.distinctBy { it.mediaId }
+                    } ?: emptyList()
             } catch (_: Exception) {
                 emptyList()
             }
@@ -10181,7 +10182,13 @@ class PlaybackService : MediaLibraryService() {
                             try {
                                 withTimeoutOrNull(3000L) {
                                     YtMusicRepository.search(searchQuery, SearchFilter.SONGS).getOrNull()
-                                        ?.mapNotNull { if (it is SearchResult.Track) it.song else null }
+                                        ?.mapNotNull {
+                                            when (it) {
+                                                is SearchResult.Track -> it.song
+                                                is SearchResult.TopTrack -> it.song
+                                                else -> null
+                                            }
+                                        }
                                 } ?: emptyList()
                             } catch (_: Exception) {
                                 emptyList()

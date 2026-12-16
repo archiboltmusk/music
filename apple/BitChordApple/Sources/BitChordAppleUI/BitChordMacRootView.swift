@@ -1,6 +1,7 @@
 import BitChordCore
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 #if !os(watchOS)
 public enum BitChordMacSection: Hashable, Identifiable {
@@ -147,6 +148,7 @@ public struct BitChordMacRootView: View {
     @Bindable private var engine: BitChordAudioEngine
     @Binding private var showQuickJump: Bool
     @StateObject private var model = BitChordMacRootModel()
+    @State private var showLocalFileImporter = false
 
     private let keyRed = Color(red: 0.98, green: 0.14, blue: 0.24)
     private let pageBG = Color(red: 0.078, green: 0.078, blue: 0.086)
@@ -208,6 +210,15 @@ public struct BitChordMacRootView: View {
         }
         .sheet(isPresented: $showQuickJump) {
             QuickJumpOverlay(engine: engine, isPresented: $showQuickJump)
+        }
+        .fileImporter(
+            isPresented: $showLocalFileImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result, !urls.isEmpty {
+                importAndPlayLocalFiles(urls: urls)
+            }
         }
         .onAppear {
             let rootModel = model
@@ -716,7 +727,15 @@ public struct BitChordMacRootView: View {
         panel.allowedContentTypes = [.audio]
         panel.message = "Select lossless or local audio files to play with BitChord CoreAudio"
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let urls = panel.urls
+        importAndPlayLocalFiles(urls: panel.urls)
+    }
+    #else
+    private func openLocalAudioFiles() {
+        showLocalFileImporter = true
+    }
+    #endif
+
+    private func importAndPlayLocalFiles(urls: [URL]) {
         Task {
             await model.library.importFiles(urls: urls)
             if let first = model.library.tracks.first(where: { urls.contains($0.streamURL ?? URL(fileURLWithPath: "")) }),
@@ -729,6 +748,5 @@ public struct BitChordMacRootView: View {
             }
         }
     }
-    #endif
 }
 #endif

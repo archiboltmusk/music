@@ -17,6 +17,10 @@ let package = Package(
             name: "BitChordAppleUI",
             targets: ["BitChordAppleUI"]
         ),
+        .library(
+            name: "BitChordCarPlay",
+            targets: ["BitChordCarPlay"]
+        ),
         .executable(
             name: "BitChordMac",
             targets: ["BitChordMac"]
@@ -36,13 +40,17 @@ let package = Package(
             name: "BitChordAppleUI",
             dependencies: ["BitChordCore"]
         ),
+        .target(
+            name: "BitChordCarPlay",
+            dependencies: ["BitChordCore", "BitChordAppleUI"]
+        ),
         .executableTarget(
             name: "BitChordMac",
             dependencies: ["BitChordCore", "BitChordAppleUI"]
         ),
         .testTarget(
             name: "BitChordCoreTests",
-            dependencies: ["BitChordCore"]
+            dependencies: ["BitChordCore", "BitChordCarPlay"]
         )
     ]
 )

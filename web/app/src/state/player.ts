@@ -751,6 +751,8 @@ const qualityMonitor = new StreamQualityMonitor();
 let qualityMonitorTimer: number | null = null;
 let loggedUpsampleForId: string | null = null;
 let wakeListenersBound = false;
+let stuckAtEndKey: string | null = null;
+let stuckAtEndTicks = 0;
 
 function ensureQualityMonitorLoop(): void {
   if (typeof window === 'undefined') return;
@@ -778,7 +780,43 @@ function ensureQualityMonitorLoop(): void {
   }
   if (qualityMonitorTimer !== null) return;
   qualityMonitorTimer = window.setInterval(() => {
-    const { status, nowPlaying } = usePlayer.getState();
+    const { status, nowPlaying, index } = usePlayer.getState();
+    if (holding && graph?.ctx.state === 'suspended' && status === 'playing') {
+      void graph.ctx.resume();
+    }
+    const frontAudio = decks?.[active]?.audio ?? null;
+    if (
+      status === 'playing' &&
+      nowPlaying &&
+      frontAudio &&
+      !nativePlaybackActive &&
+      !holding &&
+      !fade?.pending &&
+      !graph?.dj.mixing &&
+      Number.isFinite(frontAudio.duration) &&
+      frontAudio.duration > 0 &&
+      (frontAudio.ended || frontAudio.currentTime >= frontAudio.duration - 0.15)
+    ) {
+      const key = `${nowPlaying.videoId}:${index}`;
+      if (stuckAtEndKey === key) {
+        stuckAtEndTicks += 1;
+      } else {
+        stuckAtEndKey = key;
+        stuckAtEndTicks = 1;
+      }
+      if (stuckAtEndTicks >= 2) {
+        stuckAtEndKey = null;
+        stuckAtEndTicks = 0;
+        trackLog.w('track reached end without advancing; advancing queue', nowPlaying.videoId);
+        flushListenFeedback('ended');
+        endedListeners.forEach((listener) => listener());
+        void advance(true).then(intent);
+        return;
+      }
+    } else {
+      stuckAtEndKey = null;
+      stuckAtEndTicks = 0;
+    }
     const analyser = graph?.analyser;
     if (!analyser || !graph || status !== 'playing' || !nowPlaying) return;
     const result = qualityMonitor.sample(analyser, graph.ctx.sampleRate, true);
@@ -1157,8 +1195,8 @@ async function sungSpans(videoId: string) {
 }
 
 /** The blend's midpoint: the incoming track is the one playing now, as far as everything else knows. */
-function automixHandoff() {
-  if (!decks) return;
+function automixHandoff(): boolean {
+  if (!decks) return false;
   const loaded = mixLoaded;
   mixLoaded = null;
   const outgoingVideoId = usePlayer.getState().nowPlaying?.videoId ?? null;
@@ -1167,7 +1205,7 @@ function automixHandoff() {
   if (!plan || plan.kind !== 'index' || !entry || !loaded || entry.track.videoId !== loaded.videoId) {
     trackLog.w('automix handoff found the queue moved; playing on', loaded?.videoId ?? null);
     graph?.dj.cancel();
-    return;
+    return false;
   }
   if (outgoingVideoId) {
     lastAutomixHandoff = { videoId: outgoingVideoId, at: Date.now() };
@@ -1177,6 +1215,7 @@ function automixHandoff() {
   applyTrack(loaded.track, entry.track);
   afterTrackStarted();
   intent();
+  return true;
 }
 
 function currentDspSettings(s = usePlayer.getState()) {

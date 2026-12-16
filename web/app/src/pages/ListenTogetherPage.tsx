@@ -19,6 +19,14 @@ import {
   savePartySettings,
   useParty,
 } from '@/party/listenTogether';
+import {
+  completeP2PHost,
+  joinP2PRoom,
+  leaveP2PRoom,
+  setP2PLocked,
+  startP2PHost,
+  useP2PRoom,
+} from '@/party/webrtcRoom';
 import { usePlayer } from '@/state/player';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
@@ -146,6 +154,180 @@ function StartOrJoin({ signedIn }: { signedIn: boolean }) {
         </label>
       </section>
       <p className={settingsUi.footer}>Leave the server empty to use Music’s. Anyone joining your party uses the server it’s on.</p>
+
+      <DirectP2PSection />
+    </>
+  );
+}
+
+function DirectP2PSection() {
+  const p2p = useP2PRoom();
+  const [remoteSignal, setRemoteSignal] = useState('');
+  const [pinInput, setPinInput] = useState('');
+  const [copiedSignal, setCopiedSignal] = useState(false);
+
+  useEffect(() => {
+    if (!copiedSignal) return;
+    const t = setTimeout(() => setCopiedSignal(false), 1500);
+    return () => clearTimeout(t);
+  }, [copiedSignal]);
+
+  const activeSignal = p2p.role === 'host' ? p2p.offerCode : p2p.answerCode;
+
+  return (
+    <>
+      <h2 className={settingsUi.sectionHeader}>Direct P2P (Zero-Server)</h2>
+      <section className={settingsUi.group}>
+        {p2p.status === 'idle' && (
+          <>
+            <div className={settingsUi.row}>
+              <span className={settingsUi.rowText}>
+                <span>Create Direct P2P Room</span>
+                <span className={settingsUi.rowDetail}>Sync playback over WebRTC without a party server or login.</span>
+              </span>
+              <button className={primary} onClick={() => void startP2PHost()}>
+                Host P2P
+              </button>
+            </div>
+            <form
+              className={settingsUi.controlRow}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (remoteSignal.trim()) {
+                  void joinP2PRoom(remoteSignal);
+                  setRemoteSignal('');
+                }
+              }}
+            >
+              <span>Join P2P Offer</span>
+              <span className="flex gap-2">
+                <input
+                  className={settingsUi.input}
+                  placeholder="Paste offer code"
+                  value={remoteSignal}
+                  aria-label="P2P offer code"
+                  onChange={(e) => setRemoteSignal(e.currentTarget.value)}
+                />
+                <button className={primary} type="submit" disabled={!remoteSignal.trim()}>
+                  Join
+                </button>
+              </span>
+            </form>
+          </>
+        )}
+
+        {p2p.status === 'creating' && (
+          <div className={settingsUi.row}>
+            <span className={settingsUi.rowText}>
+              <span>Gathering ICE candidates…</span>
+              <span className={settingsUi.rowDetail}>Preparing direct peer connection.</span>
+            </span>
+          </div>
+        )}
+
+        {(p2p.status === 'awaiting-answer' || p2p.status === 'awaiting-host') && (
+          <>
+            <div className={settingsUi.row}>
+              <span className={settingsUi.rowText}>
+                <span>{p2p.role === 'host' ? '1. Send Offer Code to Guest' : 'Send Answer Code to Host'}</span>
+                <span className={settingsUi.rowDetail}>Share this one-time WebRTC code directly.</span>
+              </span>
+              <button
+                className={primary}
+                onClick={() => void navigator.clipboard.writeText(activeSignal).then(() => setCopiedSignal(true))}
+              >
+                {copiedSignal ? 'Copied' : 'Copy Code'}
+              </button>
+            </div>
+            {p2p.status === 'awaiting-answer' && (
+              <form
+                className={settingsUi.controlRow}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (remoteSignal.trim()) {
+                    void completeP2PHost(remoteSignal);
+                    setRemoteSignal('');
+                  }
+                }}
+              >
+                <span>2. Paste Guest Answer</span>
+                <span className="flex gap-2">
+                  <input
+                    className={settingsUi.input}
+                    placeholder="Paste answer code"
+                    value={remoteSignal}
+                    aria-label="P2P answer code"
+                    onChange={(e) => setRemoteSignal(e.currentTarget.value)}
+                  />
+                  <button className={primary} type="submit" disabled={!remoteSignal.trim()}>
+                    Connect
+                  </button>
+                </span>
+              </form>
+            )}
+            <div className={settingsUi.row}>
+              <button className="type-callout-emphasized text-red" onClick={() => leaveP2PRoom()}>
+                Cancel P2P
+              </button>
+            </div>
+          </>
+        )}
+
+        {p2p.status === 'connected' && (
+          <>
+            <div className={settingsUi.row}>
+              <span className={settingsUi.rowText}>
+                <span>Direct P2P Live ({p2p.role === 'host' ? 'Host' : 'Guest'})</span>
+                <span className={settingsUi.rowDetail}>
+                  {p2p.roundTripMs > 0 ? `In sync · ${p2p.roundTripMs} ms RTT` : 'Connected over WebRTC'}
+                </span>
+              </span>
+              <button className="type-callout-emphasized text-red" onClick={() => leaveP2PRoom()}>
+                Disconnect
+              </button>
+            </div>
+            {p2p.role === 'host' && (
+              <form
+                className={settingsUi.controlRow}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (setP2PLocked(!p2p.locked, pinInput)) setPinInput('');
+                }}
+              >
+                <span className={settingsUi.rowText}>
+                  <span>Event Lock {p2p.locked ? '(Active)' : '(Host Only)'}</span>
+                  <span className={settingsUi.rowDetail}>
+                    {p2p.locked
+                      ? 'AutoMix + loudness leveling active. Guests cannot alter playback.'
+                      : 'Locks guest controls, enables AutoMix beat-matching & volume normalization.'}
+                  </span>
+                </span>
+                <span className="flex gap-2">
+                  <input
+                    className={settingsUi.input}
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    placeholder={p2p.locked ? (p2p.hasPin ? 'Enter PIN to unlock' : 'Optional PIN') : 'Optional PIN'}
+                    value={pinInput}
+                    aria-label="Event Lock PIN"
+                    onChange={(e) => setPinInput(e.currentTarget.value)}
+                  />
+                  <button className={primary} type="submit">
+                    {p2p.locked ? 'Unlock' : 'Lock Event'}
+                  </button>
+                </span>
+              </form>
+            )}
+            {p2p.role === 'guest' && p2p.locked && (
+              <div className={settingsUi.row}>
+                <span className={settingsUi.rowDetail}>Event Lock is active — host controls playback.</span>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      {p2p.error && <p className={error}>{p2p.error}</p>}
     </>
   );
 }
