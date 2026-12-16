@@ -221,7 +221,15 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
       : ratesMatch
         ? 'None (Passthrough)'
         : 'Web Audio SRC';
-  const resamplerQuality = !stream || !bothRatesKnown ? '—' : ratesMatch ? 'Passthrough' : 'Resampled';
+  const isBluetoothOut = runtime.hardwareTransportType === 'bluetooth' || runtime.isAirPods;
+  const resamplerQuality =
+    !stream || !bothRatesKnown
+      ? '—'
+      : ratesMatch
+        ? 'Passthrough'
+        : isBluetoothOut
+          ? 'Resampled (Bluetooth 44.1 kHz cap)'
+          : 'Resampled';
 
   const dspFormat = !stream ? '—' : runtime.webAudioActive ? 'Float32 PCM' : 'System Mixer';
   const loudnessValue =

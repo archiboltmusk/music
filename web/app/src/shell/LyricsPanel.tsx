@@ -21,7 +21,7 @@ import { mergeTranslatedLines, translateLines } from '@/lyrics/translation';
 import { writeTtml } from '@/lyrics/ttml';
 import { useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
 import { useIsDarkTheme } from '@/lib/usePageTint';
-import { getAudio, getPlayhead, usePlayer } from '@/state/player';
+import { getAudio, getAudioPipelineRuntime, getPlayhead, usePlayer } from '@/state/player';
 import { toast } from '@/state/toast';
 import { LyricsSettings } from './LyricsSettings';
 import { NoLyricsView } from './NoLyricsView';
@@ -402,7 +402,9 @@ function LyricsView({
         const sec = getPlayhead()?.sec ?? last;
         if (sec < last - 0.15 || sec > last + 1) discontinuity++;
         last = sec;
-        el.currentTime = clock.frame(now, Math.trunc(sec * 1000), now, discontinuity);
+        const btLatency = getAudioPipelineRuntime().outputLatencyMs ?? 0;
+        const compMs = btLatency >= 40 ? Math.min(600, btLatency) : 0;
+        el.currentTime = clock.frame(now, Math.max(0, Math.trunc(sec * 1000) - compMs), now, discontinuity);
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
@@ -413,8 +415,10 @@ function LyricsView({
     let frame = 0;
     const tick = () => {
       const now = performance.now();
+      const btLatency = getAudioPipelineRuntime().outputLatencyMs ?? 0;
+      const compMs = btLatency >= 40 ? Math.min(600, btLatency) : 0;
       // The reading and its stamp are taken together.
-      el.currentTime = clock.frame(now, Math.trunc(audio.currentTime * 1000), now, discontinuity);
+      el.currentTime = clock.frame(now, Math.max(0, Math.trunc(audio.currentTime * 1000) - compMs), now, discontinuity);
       frame = requestAnimationFrame(tick);
     };
     const hold = () => {

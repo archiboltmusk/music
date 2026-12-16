@@ -367,6 +367,8 @@ const isHiResCapable = (s: AddonConfig) =>
 
 const HIT_CACHE_KEY = 'bitchord:addon-hit-cache';
 const HIT_STATS_KEY = 'bitchord:addon-stats';
+const PROBE_403_COOLDOWN_MS = 5 * 60_000;
+const probeFailureCooldowns = new Map<string, number>();
 
 function loadPersistedMap<V>(key: string): Map<string, V> {
   try {
@@ -509,6 +511,7 @@ export async function addonStreamFor(
   if (!useAddons.getState().playFromAddons || !target.title.trim() || target.isVideo) return null;
   const rawSources = activeAddons().filter((source) => {
     if (source.id === exclude) return false;
+    if ((probeFailureCooldowns.get(source.id) ?? 0) > Date.now()) return false;
     const snap = clientFor(source).getCircuitSnapshot();
     if (snap.state === 'open') return false;
     if (source.bitchordAuth && snap.lastError && /no addon verification service configured/i.test(snap.lastError)) {
@@ -638,8 +641,14 @@ export async function addonStreamFor(
       };
       for (const attempt of attempts.values()) {
         const prev = addonHitStats.get(attempt.configId) ?? { hits: 0, misses: 0 };
-        if (attempt.status === 'hit') prev.hits += 1;
-        else if (attempt.status === 'miss' || attempt.status === 'duration_mismatch') prev.misses += 1;
+        if (attempt.status === 'hit') {
+          prev.hits += 1;
+          probeFailureCooldowns.delete(attempt.configId);
+        } else if (attempt.status === 'miss' || attempt.status === 'duration_mismatch') {
+          prev.misses += 1;
+        } else if (attempt.status === 'probe_failed' && /401|403|forbidden/i.test(attempt.detail)) {
+          probeFailureCooldowns.set(attempt.configId, Date.now() + PROBE_403_COOLDOWN_MS);
+        }
         addonHitStats.set(attempt.configId, prev);
       }
       if (attempts.size > 0) savePersistedMap(HIT_STATS_KEY, addonHitStats, 32);

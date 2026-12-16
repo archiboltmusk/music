@@ -614,6 +614,34 @@ function AudioPipelineModal() {
           )}
         </div>
 
+        {((volume < 0.999 && !muted && !bitPerfectMode) || (!eqEnabled && !bitPerfectMode)) && (
+          <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 px-4 py-2.5">
+            {volume < 0.999 && !muted && !bitPerfectMode && (
+              <button
+                type="button"
+                onClick={() => usePlayer.getState().setVolume(1)}
+                className="cursor-pointer rounded-pill border border-white/15 bg-white/[0.08] px-3 py-1 text-[12px] font-medium text-white transition-colors hover:bg-white/[0.15]"
+              >
+                Set 100% Unity
+              </button>
+            )}
+            {!eqEnabled && !bitPerfectMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  const p = usePlayer.getState();
+                  p.setEqEnabled(true);
+                  p.setEqPreset('vocal-clarity');
+                  p.setCrossfeed(true);
+                }}
+                className="cursor-pointer rounded-pill border border-white/15 bg-white/[0.08] px-3 py-1 text-[12px] font-medium text-white transition-colors hover:bg-white/[0.15]"
+              >
+                Tune Headphone EQ
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="h-px bg-white/16" />
         <div className="grid grid-cols-2 divide-x divide-white/16">
           <button
