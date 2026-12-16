@@ -58,10 +58,16 @@ interface IndiaMusicState {
   languages: IndianLanguageId[];
   jiosaavnLyrics: boolean;
   jiosaavnAudio: boolean;
+  gaanaAudio: boolean;
+  soundcloudAudio: boolean;
+  archiveAudio: boolean;
   setStorefront: (storefront: StorefrontPreference) => void;
   toggleLanguage: (lang: IndianLanguageId) => void;
   setJioSaavnLyrics: (enabled: boolean) => void;
   setJioSaavnAudio: (enabled: boolean) => void;
+  setGaanaAudio: (enabled: boolean) => void;
+  setSoundcloudAudio: (enabled: boolean) => void;
+  setArchiveAudio: (enabled: boolean) => void;
 }
 
 export const useIndiaMusic = create<IndiaMusicState>()(
@@ -71,6 +77,9 @@ export const useIndiaMusic = create<IndiaMusicState>()(
       languages: ['hindi', 'bengali', 'punjabi', 'indie'],
       jiosaavnLyrics: true,
       jiosaavnAudio: true,
+      gaanaAudio: true,
+      soundcloudAudio: true,
+      archiveAudio: true,
       setStorefront: (storefront) => set({ storefront }),
       toggleLanguage: (lang) =>
         set((s) => {
@@ -80,8 +89,11 @@ export const useIndiaMusic = create<IndiaMusicState>()(
         }),
       setJioSaavnLyrics: (jiosaavnLyrics) => set({ jiosaavnLyrics }),
       setJioSaavnAudio: (jiosaavnAudio) => set({ jiosaavnAudio }),
+      setGaanaAudio: (gaanaAudio) => set({ gaanaAudio }),
+      setSoundcloudAudio: (soundcloudAudio) => set({ soundcloudAudio }),
+      setArchiveAudio: (archiveAudio) => set({ archiveAudio }),
     }),
-    { name: 'bitchord:india-music', version: 1 },
+    { name: 'bitchord:india-music', version: 2 },
   ),
 );
 

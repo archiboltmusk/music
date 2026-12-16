@@ -1,6 +1,8 @@
 import { config } from '@/config';
+import { findGaanaAudioCandidates } from '@/data/india/gaana';
 import { findJioSaavnAudioCandidates } from '@/data/india/jiosaavn';
 import { useIndiaMusic } from '@/data/india/preferences';
+import { findInternetArchiveAudioCandidates, findSoundCloudAudioCandidates } from '@/data/sources/freeSources';
 import { queries, ranked, searchableTitle, sharesArtist, withinSeconds, type MatchTarget } from '@/data/match/trackMatcher';
 import { trackLog } from '@/playback/trackLog';
 import { AddonNotFound } from './client';
@@ -548,6 +550,11 @@ async function resolveBuiltinJioSaavn(
         kbps = 160;
         probe = await probeStreamUrl(url, null);
       }
+      if (!probe.ok && candidate.fallback96Url) {
+        url = candidate.fallback96Url;
+        kbps = 96;
+        probe = await probeStreamUrl(url, null);
+      }
       if (!probe.ok) continue;
       const format: StreamFormat = {
         codec: 'aac',
@@ -570,6 +577,101 @@ async function resolveBuiltinJioSaavn(
       };
     }
     onAttempt('probe_failed', 'JioSaavn stream probe failed');
+    return null;
+  } catch (error) {
+    onAttempt('error', describe(error));
+    return null;
+  }
+}
+
+async function resolveBuiltinGaana(
+  target: MatchTarget,
+  signal: AbortSignal,
+  onAttempt: (status: AddonLookupStatus, detail: string) => void,
+): Promise<ResolvedAddonStream | null> {
+  if (signal.aborted) return null;
+  try {
+    const candidates = await findGaanaAudioCandidates(target, lengthSlackSec());
+    if (signal.aborted) return null;
+    if (!candidates.length) {
+      onAttempt('miss', 'No strict Gaana match');
+      return null;
+    }
+    for (const candidate of candidates) {
+      if (signal.aborted) return null;
+      const probe = await probeStreamUrl(candidate.url, candidate.transport);
+      if (!probe.ok) continue;
+      const format: StreamFormat = {
+        codec: 'aac',
+        kbps: candidate.kbps,
+        sampleRateHz: probe.sampleRateHz ?? 44100,
+        bitDepth: null,
+      };
+      trackLog.d(`Gaana: matched "${candidate.title}" (${summary(format)})`);
+      onAttempt('hit', summary(format));
+      return {
+        url: proxied(candidate.url),
+        transport: candidate.transport,
+        format,
+        channels: 2,
+        durationSec: candidate.durationSec || null,
+        configId: 'gaana',
+        sourceName: 'Gaana',
+        trackId: candidate.id,
+        belowRequest: false,
+      };
+    }
+    onAttempt('probe_failed', 'Gaana stream probe failed');
+    return null;
+  } catch (error) {
+    onAttempt('error', describe(error));
+    return null;
+  }
+}
+
+async function resolveBuiltinFreeSource(
+  kind: 'soundcloud' | 'internet-archive',
+  target: MatchTarget,
+  signal: AbortSignal,
+  onAttempt: (status: AddonLookupStatus, detail: string) => void,
+): Promise<ResolvedAddonStream | null> {
+  if (signal.aborted) return null;
+  const label = kind === 'soundcloud' ? 'SoundCloud' : 'Internet Archive';
+  try {
+    const candidates =
+      kind === 'soundcloud'
+        ? await findSoundCloudAudioCandidates(target, lengthSlackSec())
+        : await findInternetArchiveAudioCandidates(target, lengthSlackSec());
+    if (signal.aborted) return null;
+    if (!candidates.length) {
+      onAttempt('miss', `No strict ${label} match`);
+      return null;
+    }
+    for (const candidate of candidates) {
+      if (signal.aborted) return null;
+      const probe = await probeStreamUrl(candidate.url, null);
+      if (!probe.ok) continue;
+      const format: StreamFormat = {
+        codec: candidate.codec,
+        kbps: candidate.kbps,
+        sampleRateHz: probe.sampleRateHz ?? candidate.sampleRateHz,
+        bitDepth: probe.bitDepth ?? candidate.bitDepth,
+      };
+      trackLog.d(`${label}: matched "${candidate.title}" (${summary(format)})`);
+      onAttempt('hit', summary(format));
+      return {
+        url: proxied(candidate.url),
+        transport: null,
+        format,
+        channels: 2,
+        durationSec: candidate.durationSec || null,
+        configId: candidate.configId,
+        sourceName: candidate.sourceName,
+        trackId: candidate.id,
+        belowRequest: false,
+      };
+    }
+    onAttempt('probe_failed', `${label} stream probe failed`);
     return null;
   } catch (error) {
     onAttempt('error', describe(error));
@@ -601,8 +703,12 @@ export async function addonStreamFor(
     }
     return true;
   });
-  const useJioSaavn = useIndiaMusic.getState().jiosaavnAudio && exclude !== 'jiosaavn';
-  if (!rawSources.length && !useJioSaavn) return null;
+  const indiaPrefs = useIndiaMusic.getState();
+  const useJioSaavn = indiaPrefs.jiosaavnAudio && exclude !== 'jiosaavn';
+  const useGaana = indiaPrefs.gaanaAudio && exclude !== 'gaana';
+  const useSoundCloud = indiaPrefs.soundcloudAudio && exclude !== 'soundcloud';
+  const useArchive = indiaPrefs.archiveAudio && exclude !== 'internet-archive';
+  if (!rawSources.length && !useJioSaavn && !useGaana && !useSoundCloud && !useArchive) return null;
   const sources = adaptiveOrder(rawSources, target);
 
   const raceController = new AbortController();
@@ -694,6 +800,48 @@ export async function addonStreamFor(
       ]),
     );
   }
+  const addBuiltinRace = (
+    enabled: boolean,
+    id: string,
+    label: string,
+    runner: (onAttempt: (status: AddonLookupStatus, detail: string) => void) => Promise<ResolvedAddonStream | null>,
+  ) => {
+    if (!enabled) return;
+    runs.push(
+      Promise.race([
+        runner((status, detail) => {
+          attempts.set(id, {
+            configId: id,
+            sourceName: label,
+            status,
+            detail,
+            latencyMs: Math.round(performance.now() - startedAt),
+          });
+        }),
+        new Promise<null>((resolve) =>
+          setTimeout(() => {
+            if (!attempts.has(id)) {
+              attempts.set(id, {
+                configId: id,
+                sourceName: label,
+                status: 'error',
+                detail: 'Timed out',
+                latencyMs: raceTimeoutMs,
+              });
+            }
+            resolve(null);
+          }, raceTimeoutMs),
+        ),
+      ]),
+    );
+  };
+  addBuiltinRace(useGaana, 'gaana', 'Gaana', (cb) => resolveBuiltinGaana(target, raceController.signal, cb));
+  addBuiltinRace(useSoundCloud, 'soundcloud', 'SoundCloud', (cb) =>
+    resolveBuiltinFreeSource('soundcloud', target, raceController.signal, cb),
+  );
+  addBuiltinRace(useArchive, 'internet-archive', 'Internet Archive', (cb) =>
+    resolveBuiltinFreeSource('internet-archive', target, raceController.signal, cb),
+  );
   const answers: (ResolvedAddonStream | null | undefined)[] = runs.map(() => undefined);
 
   return new Promise((resolve) => {

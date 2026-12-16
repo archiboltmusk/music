@@ -23,6 +23,7 @@ import { toast } from '@/state/toast';
 import { PageHeader } from '@/components/PageHeader';
 import { Select } from '@/components/Select';
 import { config } from '@/config';
+import { useIndiaMusic } from '@/data/india/preferences';
 import { getBridge } from '@/extension/bridge';
 import { useParty } from '@/party/listenTogether';
 import {
@@ -710,6 +711,11 @@ function ExtensionStoreView({
   const installExtension = useAddonRegistry((s) => s.installExtension);
   const addRepository = useAddonRegistry((s) => s.addRepository);
   const sources = useAddons((s) => s.sources);
+  const jiosaavnAudio = useIndiaMusic((s) => s.jiosaavnAudio);
+  const gaanaAudio = useIndiaMusic((s) => s.gaanaAudio);
+  const soundcloudAudio = useIndiaMusic((s) => s.soundcloudAudio);
+  const archiveAudio = useIndiaMusic((s) => s.archiveAudio);
+  const { setJioSaavnAudio, setGaanaAudio, setSoundcloudAudio, setArchiveAudio } = useIndiaMusic.getState();
 
   const installedPackages = useQuery({
     queryKey: ['addons', 'packages'],
@@ -823,6 +829,34 @@ function ExtensionStoreView({
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="rounded-[12px] border border-white/10 bg-white/[0.04] p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="type-subhead-emphasized text-primary">Built-in Music Sources</span>
+          <span className="type-caption-1 text-secondary">Zero-setup resolvers raced automatically</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {[
+            { label: 'JioSaavn (320 kbps AAC)', checked: jiosaavnAudio, onChange: setJioSaavnAudio },
+            { label: 'Gaana (Indian & Regional)', checked: gaanaAudio, onChange: setGaanaAudio },
+            { label: 'SoundCloud (Remixes & Indie)', checked: soundcloudAudio, onChange: setSoundcloudAudio },
+            { label: 'Internet Archive (Live & FLAC)', checked: archiveAudio, onChange: setArchiveAudio },
+          ].map((item) => (
+            <label
+              key={item.label}
+              className="flex cursor-pointer items-center justify-between rounded-[8px] border border-white/[0.08] bg-white/[0.03] px-3 py-2"
+            >
+              <span className="type-footnote text-primary">{item.label}</span>
+              <input
+                type="checkbox"
+                checked={item.checked}
+                onChange={(e) => item.onChange(e.target.checked)}
+                className={settingsUi.switch}
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-white/10 bg-white/[0.04] p-2.5">
         <input
           type="text"

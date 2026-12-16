@@ -237,6 +237,7 @@ export interface JioSaavnAudioCandidate {
   durationSec: number;
   url: string;
   fallbackUrl: string | null;
+  fallback96Url: string | null;
   kbps: 320 | 160;
 }
 
@@ -294,6 +295,7 @@ export async function findJioSaavnAudioCandidates(
 
     const upgraded320 = has320 ? decrypted : null;
     const fallback160 = decrypted.replace(/_(96|320)\.mp4(\?.*)?$/i, '_160.mp4$2');
+    const fallback96 = decrypted.replace(/_(160|320)\.mp4(\?.*)?$/i, '_96.mp4$2');
     out.push({
       id: hit.id,
       title: hit.title,
@@ -301,6 +303,7 @@ export async function findJioSaavnAudioCandidates(
       durationSec: hit.durationSec,
       url: upgraded320 ?? fallback160,
       fallbackUrl: upgraded320 && fallback160 !== upgraded320 ? fallback160 : null,
+      fallback96Url: fallback96 !== (upgraded320 ?? fallback160) && fallback96 !== fallback160 ? fallback96 : null,
       kbps: upgraded320 ? 320 : 160,
     });
     if (out.length >= 3) break;
