@@ -5,6 +5,7 @@ import { queries, ranked, searchableTitle, sharesArtist, withinSeconds, type Mat
 import { trackLog } from '@/playback/trackLog';
 import { AddonNotFound } from './client';
 import { formatOf, isBetter, isLossless, qualityTier, statesNothingLossy, summary, unplayable, type StreamFormat } from './format';
+import { proxied } from './media';
 import type { AddonStream, AddonTrack } from './models';
 import { probeStreamUrl } from './probe';
 import { activeAddons, addonById, addonName, clientFor, ensureAddonsLoaded, lengthSlackSec, recordPolicy, useAddons, type AddonConfig } from './store';
@@ -557,7 +558,7 @@ async function resolveBuiltinJioSaavn(
       trackLog.d(`JioSaavn: matched "${candidate.title}" (${summary(format)})`);
       onAttempt('hit', summary(format));
       return {
-        url,
+        url: proxied(url),
         transport: null,
         format,
         channels: 2,

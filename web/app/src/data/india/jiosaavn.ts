@@ -25,6 +25,7 @@ interface RawSaavnSong {
   title?: string;
   song?: string;
   album?: string;
+  subtitle?: string;
   year?: string;
   language?: string;
   image?: string;
@@ -37,7 +38,11 @@ interface RawSaavnSong {
     music?: string;
     encrypted_media_url?: string;
     '320kbps'?: string;
-    artistMap?: { primary_artists?: { name?: string }[] };
+    artistMap?: {
+      primary_artists?: { name?: string }[];
+      featured_artists?: { name?: string }[];
+      artists?: { name?: string }[];
+    };
   };
   primary_artists?: string;
   singers?: string;
@@ -90,10 +95,24 @@ export async function searchJioSaavnSongs(query: string, limit = 8): Promise<Jio
     .filter((r): r is RawSaavnSong & { id: string } => typeof r.id === 'string' && r.id.length > 0)
     .map((r) => {
       const info = r.more_info;
-      const artistsFromMap = info?.artistMap?.primary_artists?.map((a) => a.name).filter(Boolean).join(', ');
-      const artist = decodeEntities(
-        artistsFromMap || info?.primary_artists || r.primary_artists || info?.singers || r.singers || info?.music || '',
-      );
+      const mapNames = [
+        ...(info?.artistMap?.primary_artists ?? []),
+        ...(info?.artistMap?.featured_artists ?? []),
+        ...(info?.artistMap?.artists ?? []),
+      ]
+        .map((a) => a.name?.trim())
+        .filter((n): n is string => Boolean(n));
+      const rawArtistFields = [
+        ...mapNames,
+        info?.primary_artists,
+        r.primary_artists,
+        info?.singers,
+        r.singers,
+        info?.music,
+      ]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .map((v) => decodeEntities(v));
+      const artist = [...new Set(rawArtistFields.flatMap((s) => s.split(',').map((p) => p.trim()).filter(Boolean)))].join(', ');
       const durationSec = Number(info?.duration ?? r.duration ?? 0) || 0;
       const hasLyrics = (info?.has_lyrics ?? r.has_lyrics) === 'true';
       return {
@@ -110,6 +129,26 @@ export async function searchJioSaavnSongs(query: string, limit = 8): Promise<Jio
         has320kbps: info?.['320kbps'] === 'true',
       };
     });
+}
+
+async function fetchJioSaavnSongDetails(songId: string): Promise<{ encryptedMediaUrl: string | null; has320kbps: boolean } | null> {
+  if (!songId) return null;
+  const url = urlWith(SAAVN_API, {
+    __call: 'song.getDetails',
+    _format: 'json',
+    _marker: '0',
+    api_version: '4',
+    ctx: 'web6dot0',
+    pids: songId,
+  });
+  const body = await lyricsGet(url, { route: 'extension' });
+  const root = parseJsonSafe(body);
+  const songs = Array.isArray(root?.songs) ? (root.songs as RawSaavnSong[]) : [];
+  const raw = songs[0] ?? (root?.[songId] as RawSaavnSong | undefined);
+  const info = raw?.more_info;
+  const enc = info?.encrypted_media_url?.trim() || null;
+  if (!enc) return null;
+  return { encryptedMediaUrl: enc, has320kbps: info?.['320kbps'] === 'true' };
 }
 
 export async function fetchJioSaavnLyricsById(songId: string): Promise<Parsed | null> {
@@ -209,16 +248,26 @@ export async function findJioSaavnAudioCandidates(
   target: MatchTarget,
   slackSec: number,
 ): Promise<JioSaavnAudioCandidate[]> {
-  const searchQueries = queries(target).slice(0, 2);
+  const bareTitle = norm(target.title);
+  const leadArtist = (target.artist ?? '').split(/[,&/]|\b(?:feat\.?|ft\.?|featuring)\b/i)[0]?.trim() ?? '';
+  const searchQueries = [
+    ...new Set([
+      ...queries(target),
+      ...(leadArtist && bareTitle ? [`${bareTitle} ${leadArtist}`] : []),
+      ...(bareTitle ? [bareTitle] : []),
+    ]),
+  ].slice(0, 3);
   if (!searchQueries.length) return [];
 
   const seen = new Map<string, JioSaavnSongHit>();
   for (const q of searchQueries) {
     const hits = await searchJioSaavnSongs(q, 10).catch(() => []);
     for (const h of hits) {
-      if (h.encryptedMediaUrl && !seen.has(h.id)) seen.set(h.id, h);
+      if (!seen.has(h.id)) seen.set(h.id, h);
     }
-    if (seen.size >= 6) break;
+    if ([...seen.values()].some((h) => h.encryptedMediaUrl && (!target.artist?.trim() || sharesArtist(target.artist, h.artist)))) {
+      break;
+    }
   }
   if (!seen.size) return [];
 
@@ -226,14 +275,24 @@ export async function findJioSaavnAudioCandidates(
   const out: JioSaavnAudioCandidate[] = [];
 
   for (const hit of ordered) {
-    if (!hit.encryptedMediaUrl) continue;
     if (target.durationSec && hit.durationSec > 0 && !withinSeconds(hit, target, slackSec)) continue;
     if (target.artist?.trim() && hit.artist && !sharesArtist(target.artist, hit.artist)) continue;
 
-    const decrypted = decryptJioSaavnMediaUrl(hit.encryptedMediaUrl, hit.has320kbps);
+    let enc = hit.encryptedMediaUrl;
+    let has320 = hit.has320kbps;
+    if (!enc) {
+      const details = await fetchJioSaavnSongDetails(hit.id).catch(() => null);
+      if (details) {
+        enc = details.encryptedMediaUrl;
+        has320 = details.has320kbps;
+      }
+    }
+    if (!enc) continue;
+
+    const decrypted = decryptJioSaavnMediaUrl(enc, has320);
     if (!decrypted) continue;
 
-    const upgraded320 = hit.has320kbps ? decrypted : null;
+    const upgraded320 = has320 ? decrypted : null;
     const fallback160 = decrypted.replace(/_(96|320)\.mp4(\?.*)?$/i, '_160.mp4$2');
     out.push({
       id: hit.id,
