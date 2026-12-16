@@ -215,6 +215,15 @@ export default function AddonsPage() {
                     Export Pack
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.reload();
+                  }}
+                  className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+                >
+                  Refresh All
+                </button>
                 <label className="cursor-pointer rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]">
                   Import Pack
                   <input
