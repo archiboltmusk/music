@@ -273,7 +273,18 @@ const DEFAULT_SETTINGS: Settings = {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>) };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>),
+      crossfeed: false,
+      spatialStage: false,
+      nightMode: false,
+      skipSilence: false,
+      bitPerfectMode: false,
+      autoSampleRateSwitch: false,
+      exclusiveAudioMode: false,
+      autoAirPodsEq: false,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }

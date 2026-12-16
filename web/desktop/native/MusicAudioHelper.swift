@@ -120,6 +120,64 @@ private func defaultOutputDevice() -> AudioDeviceID {
   return status == noErr ? deviceId : AudioDeviceID(kAudioObjectUnknown)
 }
 
+private func hasInputChannels(_ deviceId: AudioDeviceID) -> Bool {
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyStreamConfiguration,
+    mScope: kAudioDevicePropertyScopeInput,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(deviceId, &address, 0, nil, &size) == noErr, size > 0 else {
+    return false
+  }
+  let rawPtr = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+  defer { rawPtr.deallocate() }
+  guard AudioObjectGetPropertyData(deviceId, &address, 0, nil, &size, rawPtr) == noErr else {
+    return false
+  }
+  let list = rawPtr.assumingMemoryBound(to: AudioBufferList.self)
+  let buffers = UnsafeMutableAudioBufferListPointer(list)
+  return buffers.contains { $0.mNumberChannels > 0 }
+}
+
+private func restoreBuiltInMicrophone() -> Bool {
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDevices,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
+        size > 0 else { return false }
+  let count = Int(size) / MemoryLayout<AudioDeviceID>.size
+  var deviceIds = [AudioDeviceID](repeating: AudioDeviceID(kAudioObjectUnknown), count: count)
+  guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceIds) == noErr else {
+    return false
+  }
+  guard let builtInMic = deviceIds.first(where: { id in
+    id != AudioDeviceID(kAudioObjectUnknown) && hasInputChannels(id) && getTransportType(id) == "built-in"
+  }) else {
+    return false
+  }
+  var inputAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var isSettable: DarwinBoolean = false
+  guard AudioObjectIsPropertySettable(AudioObjectID(kAudioObjectSystemObject), &inputAddr, &isSettable) == noErr,
+        isSettable.boolValue else { return false }
+  var target = builtInMic
+  return AudioObjectSetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject),
+    &inputAddr,
+    0,
+    nil,
+    UInt32(MemoryLayout<AudioDeviceID>.size),
+    &target
+  ) == noErr
+}
+
 private func setDefaultOutputDevice(_ deviceId: AudioDeviceID) -> OSStatus {
   var nextId = deviceId
   var address = AudioObjectPropertyAddress(
@@ -1149,6 +1207,19 @@ private func handleCommand(_ cmd: Command) -> Response {
     let state = playbackEngine.queueNext(url: nextUrl, sampleRateHz: cmd.nextHz, durationSec: cmd.nextDurationSec)
     return Response(id: cmd.id, ok: true, status: buildStatus(), devices: nil, playback: state)
 
+  case "restoreBluetoothStereo":
+    let switched = restoreBuiltInMicrophone()
+    if switched {
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+    return Response(
+      id: cmd.id,
+      ok: switched,
+      status: buildStatus(error: switched ? nil : "Could not switch macOS microphone to Built-in Mic"),
+      devices: nil,
+      playback: nil
+    )
+
   default:
     break
   }
@@ -1220,6 +1291,19 @@ private func handleCommand(_ cmd: Command) -> Response {
     }
     originalSampleRates.removeAll()
     return Response(id: cmd.id, ok: true, status: buildStatus(), devices: nil, playback: nil)
+
+  case "restoreBluetoothStereo":
+    let switched = restoreBuiltInMicrophone()
+    if switched {
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+    return Response(
+      id: cmd.id,
+      ok: switched,
+      status: buildStatus(error: switched ? nil : "Could not switch macOS microphone to Built-in Mic"),
+      devices: nil,
+      playback: nil
+    )
 
   default:
     return Response(id: cmd.id, ok: false, status: buildStatus(error: "Unknown command: \(cmd.cmd)"), devices: nil, playback: nil)

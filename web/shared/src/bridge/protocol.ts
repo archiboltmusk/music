@@ -436,6 +436,8 @@ export interface BridgeMethods {
   'audio.setHardwareVolume': { params: { volume: number }; result: AudioHardwareStatus };
   /** Restore original OS sample rate and release exclusive mode. */
   'audio.restore': { params: Record<string, never>; result: AudioHardwareStatus };
+  /** Switch macOS default input away from Bluetooth HFP to the built-in mic to restore 44.1 kHz A2DP stereo. */
+  'audio.restoreBluetoothStereo': { params: Record<string, never>; result: AudioHardwareStatus };
   /** Start native FFmpeg -> CoreAudio playback at the track's sample rate. */
   'audio.playNative': {
     params: {

@@ -377,8 +377,8 @@ async function matchAndStream(
 }
 
 const ADDON_RACE_TIMEOUT_MS = 10_000;
-const FAST_LOSSLESS_GRACE_MS = 450;
-const HI_RES_GRACE_MS = 1_500;
+const FAST_LOSSLESS_GRACE_MS = 250;
+const HI_RES_GRACE_MS = 600;
 const FAST_LOSSY_GRACE_MS = 1_200;
 const DIRECT_LOSSY_GRACE_MS = 3_500;
 
@@ -595,7 +595,7 @@ export async function addonStreamFor(
 
   const runs = sources.map((source, idx) => {
     const name = addonName(source);
-    const waveDelayMs = idx >= 4 ? 750 : 0;
+    const waveDelayMs = idx >= 5 ? 350 : 0;
     const startMatch = async () => {
       if (waveDelayMs > 0) {
         await new Promise<void>((res) => {

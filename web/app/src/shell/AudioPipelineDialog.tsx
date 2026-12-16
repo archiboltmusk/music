@@ -7,6 +7,7 @@ import { config } from '@/config';
 import { desktop } from '@/desktop';
 import { formatDiagnosticsReport } from '@/playback/trackLog';
 import { getAudioPipelineRuntime, usePlayer } from '@/state/player';
+import { toast } from '@/state/toast';
 import { useUi } from '@/state/ui';
 import { buildAudioPipeline, calculateStageActivation, type PipelineStageId } from './audioPipeline';
 
@@ -614,8 +615,38 @@ function AudioPipelineModal() {
           )}
         </div>
 
-        {((volume < 0.999 && !muted && !bitPerfectMode) || (!eqEnabled && !bitPerfectMode)) && (
+        {((volume < 0.999 && !muted && !bitPerfectMode) ||
+          (!eqEnabled && !bitPerfectMode) ||
+          ((runtime.hardwareTransportType === 'bluetooth' || runtime.isAirPods) &&
+            runtime.hardwareSampleRateHz != null &&
+            runtime.hardwareSampleRateHz > 0 &&
+            runtime.hardwareSampleRateHz < 44100)) && (
           <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 px-4 py-2.5">
+            {(runtime.hardwareTransportType === 'bluetooth' || runtime.isAirPods) &&
+              runtime.hardwareSampleRateHz != null &&
+              runtime.hardwareSampleRateHz > 0 &&
+              runtime.hardwareSampleRateHz < 44100 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void import('@/extension/bridge').then(async ({ getBridge }) => {
+                      const bridge = getBridge();
+                      if (!bridge) return;
+                      const res = await bridge.call('audio.restoreBluetoothStereo', {}).catch(() => null);
+                      const { refreshHardwareAudioStatus } = await import('@/state/player');
+                      await refreshHardwareAudioStatus();
+                      if (res?.supported && res.nominalSampleRateHz >= 44100) {
+                        toast('Restored 44.1 kHz Bluetooth Stereo (A2DP)');
+                      } else {
+                        toast('Switched macOS Mic to Built-in — reconnect headphones if still at 16 kHz');
+                      }
+                    });
+                  }}
+                  className="cursor-pointer rounded-pill border border-amber-300/30 bg-amber-400/15 px-3 py-1 text-[12px] font-medium text-amber-200 transition-colors hover:bg-amber-400/25"
+                >
+                  Restore 44.1 kHz Stereo
+                </button>
+              )}
             {volume < 0.999 && !muted && !bitPerfectMode && (
               <button
                 type="button"
@@ -632,7 +663,6 @@ function AudioPipelineModal() {
                   const p = usePlayer.getState();
                   p.setEqEnabled(true);
                   p.setEqPreset('vocal-clarity');
-                  p.setCrossfeed(true);
                 }}
                 className="cursor-pointer rounded-pill border border-white/15 bg-white/[0.08] px-3 py-1 text-[12px] font-medium text-white transition-colors hover:bg-white/[0.15]"
               >

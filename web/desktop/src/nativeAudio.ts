@@ -333,6 +333,8 @@ export async function handleAudioRequest(request: BridgeRequest): Promise<Bridge
       }
       case 'audio.restore':
         return okResponse<'audio.restore'>(request.id, await sendCommand({ cmd: 'restore' }));
+      case 'audio.restoreBluetoothStereo':
+        return okResponse<'audio.restoreBluetoothStereo'>(request.id, await sendCommand({ cmd: 'restoreBluetoothStereo' }));
       case 'audio.playNative': {
         const p = (request as BridgeRequest<'audio.playNative'>).params;
         const resp = await sendRawCommand({

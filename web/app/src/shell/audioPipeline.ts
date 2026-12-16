@@ -425,6 +425,18 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
                 },
               ]
             : []),
+          ...(isBluetoothOut
+            ? [
+                {
+                  label: 'Bluetooth profile',
+                  value:
+                    runtime.hardwareSampleRateHz && runtime.hardwareSampleRateHz < 44100
+                      ? `HFP (${formatSampleRate(runtime.hardwareSampleRateHz)} Call Mode — Degraded)`
+                      : 'A2DP (44.1 kHz Stereo)',
+                  accent: (runtime.hardwareSampleRateHz && runtime.hardwareSampleRateHz < 44100 ? 'muted' : 'good') as 'muted' | 'good',
+                },
+              ]
+            : []),
           { label: 'Transport', value: transportLabel(input.isDesktop, input.platform) },
           { label: 'Mixer out', value: outputRateParts.length > 0 ? outputRateParts.join(' · ') : 'System Default' },
         ],
