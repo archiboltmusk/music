@@ -238,6 +238,40 @@ function LyricsView({
   const liveVideoId = nowPlaying?.videoId;
   const vocalReduction = usePlayer((s) => s.vocalReduction);
   const setVocalReduction = usePlayer.getState().setVocalReduction;
+  const [breakCountdownSec, setBreakCountdownSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (status !== 'playing' || !lines || lines.length === 0) {
+      setBreakCountdownSec(null);
+      return;
+    }
+    const update = () => {
+      const playhead = getPlayhead();
+      if (!playhead) {
+        setBreakCountdownSec(null);
+        return;
+      }
+      const posMs = playhead.sec * 1000;
+      const active = lines.some((l, i) => {
+        const end = lines[i + 1]?.timeMs ?? l.timeMs + 5000;
+        return posMs >= l.timeMs && posMs <= end;
+      });
+      if (active) {
+        setBreakCountdownSec(null);
+        return;
+      }
+      const next = lines.find((l) => l.timeMs > posMs);
+      if (!next) {
+        setBreakCountdownSec(null);
+        return;
+      }
+      const gapMs = next.timeMs - posMs;
+      setBreakCountdownSec(gapMs >= 4000 ? Math.ceil(gapMs / 1000) : null);
+    };
+    update();
+    const id = window.setInterval(update, 250);
+    return () => window.clearInterval(id);
+  }, [status, lines]);
   const videoId = trackId ?? liveVideoId;
   const [elReady, setElReady] = useState(false);
   const [romanization, setRomanization] = useState(false);
@@ -659,6 +693,16 @@ function LyricsView({
             : 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,#000_0%,#000_82%,transparent_100%)]'
         }
       />
+      {breakCountdownSec !== null && (
+        <div className="liquid-glass pointer-events-none absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-3.5 py-1.5 type-caption-1 font-medium text-primary shadow-md">
+          <span className="inline-flex gap-1">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/80" />
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/60 [animation-delay:150ms]" />
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/40 [animation-delay:300ms]" />
+          </span>
+          <span>Vocals in {breakCountdownSec}s</span>
+        </div>
+      )}
       {/* Timing & Tap-to-Sync popover bar above the floating capsule */}
       {syncOpen && (
         <div className="liquid-glass absolute bottom-16 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-[16px] px-2.5 py-1.5 type-caption-1 text-primary shadow-lg">
