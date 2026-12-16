@@ -26,6 +26,9 @@ export interface DesktopSettings {
 export interface TrayRichMetadata {
   title?: string | null;
   artist?: string | null;
+  artworkUrl?: string | null;
+  durationSec?: number;
+  positionSec?: number;
   format?: string | null;
   outputDevice?: string | null;
   sampleRateHz?: number | null;
@@ -290,6 +293,9 @@ function sameRichMeta(a: TrayRichMetadata, b: TrayRichMetadata): boolean {
   return (
     (a.title ?? null) === (b.title ?? null) &&
     (a.artist ?? null) === (b.artist ?? null) &&
+    (a.artworkUrl ?? null) === (b.artworkUrl ?? null) &&
+    Math.floor(a.positionSec ?? 0) === Math.floor(b.positionSec ?? 0) &&
+    Math.floor(a.durationSec ?? 0) === Math.floor(b.durationSec ?? 0) &&
     (a.format ?? null) === (b.format ?? null) &&
     (a.outputDevice ?? null) === (b.outputDevice ?? null) &&
     (a.sampleRateHz ?? null) === (b.sampleRateHz ?? null) &&

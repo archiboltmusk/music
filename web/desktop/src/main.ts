@@ -708,6 +708,9 @@ app.whenReady().then(async () => {
     updateTrayPlayback(undefined, {
       title: meta.title ?? null,
       artist: meta.artist ?? null,
+      artworkUrl: meta.artworkUrl ?? null,
+      durationSec: meta.durationSec,
+      positionSec: meta.positionSec,
       format: meta.format ?? null,
       outputDevice: meta.outputDevice ?? null,
       sampleRateHz: meta.sampleRateHz ?? null,
