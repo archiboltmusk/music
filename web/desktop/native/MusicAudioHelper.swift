@@ -813,6 +813,7 @@ private final class NativePlaybackEngine: @unchecked Sendable {
     args += [
       "-i", url,
       "-vn", "-sn", "-dn",
+      "-af", "aresample=matrix_encoding=dplii",
       "-f", "f32le",
       "-acodec", "pcm_f32le",
       "-ar", String(Int(targetRate.rounded())),

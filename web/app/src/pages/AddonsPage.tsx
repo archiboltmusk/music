@@ -211,6 +211,37 @@ export default function AddonsPage() {
                     Export Pack
                   </button>
                 )}
+                <label className="cursor-pointer rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]">
+                  Import Pack
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      void file.text().then(async (txt) => {
+                        try {
+                          const parsed = JSON.parse(txt) as { addons?: Array<{ baseUrl?: string; label?: string; pickedQuality?: string | null }> };
+                          const list = Array.isArray(parsed.addons) ? parsed.addons : [];
+                          let added = 0;
+                          for (const entry of list) {
+                            if (!entry.baseUrl || duplicateOf(entry.baseUrl)) continue;
+                            const identified = await identifyAddon(entry.baseUrl).catch(() => null);
+                            if (identified) {
+                              addonsEditor.add({ ...identified, ...(entry.pickedQuality ? { pickedQuality: entry.pickedQuality } : {}) });
+                              added++;
+                            }
+                          }
+                          toast(added > 0 ? `Imported ${added} addon${added === 1 ? '' : 's'}` : 'No new addons to import');
+                        } catch {
+                          toast('Invalid addon pack JSON');
+                        }
+                      });
+                    }}
+                  />
+                </label>
               </div>
             </div>
             <section className={settingsUi.group}>

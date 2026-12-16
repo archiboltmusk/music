@@ -2951,7 +2951,9 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
   qualityMonitor.reset(claimedLossless);
   loggedUpsampleForId = null;
   ensureQualityMonitorLoop();
+  const targetVideoId = nowPlaying.videoId;
   void refreshHardwareAudioStatus().then((hwStatus) => {
+    if (usePlayer.getState().nowPlaying?.videoId !== targetVideoId) return;
     void syncHardwareSampleRate(track.stream.sampleRateHz, claimedLossless);
     if (usePlayer.getState().exclusiveAudioMode) {
       void syncExclusiveAudioMode(true);
@@ -2970,7 +2972,7 @@ function applyTrack(track: LoadedTrack, from?: Track, aliasVideoIds?: string[]) 
         sampleRateHz: track.stream.sampleRateHz ?? undefined,
         durationSec: nowPlaying.durationSec || undefined,
       }).then((started) => {
-        if (started) {
+        if (started && usePlayer.getState().nowPlaying?.videoId === targetVideoId) {
           decks?.[active]?.audio.pause();
           usePlayer.setState({ status: 'playing' });
         }

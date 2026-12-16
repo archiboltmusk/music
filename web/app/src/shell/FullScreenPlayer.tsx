@@ -1144,7 +1144,7 @@ export function FullScreenPlayer() {
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 items-center">
                 <PageLink
-                  className={`min-w-0 max-w-full self-start truncate type-[600_17px/22px] ${pageLink}`}
+                  className={`min-w-0 max-w-full self-start truncate ${useUi((s) => s.bigPicture) ? 'type-[700_22px/28px]' : 'type-[600_17px/22px]'} ${pageLink}`}
                   href={albumHref(album?.id ?? null)}
                   resolve={() => albumPageFor(videoId, album, [title, artist].filter(Boolean).join(' '))}
                 >

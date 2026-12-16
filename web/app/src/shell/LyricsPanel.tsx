@@ -423,7 +423,9 @@ function LyricsView({
     };
     const hold = () => {
       cancelAnimationFrame(frame);
-      const ms = audio.currentTime * 1000;
+      const btLatency = getAudioPipelineRuntime().outputLatencyMs ?? 0;
+      const compMs = btLatency >= 40 ? Math.min(600, btLatency) : 0;
+      const ms = Math.max(0, audio.currentTime * 1000 - compMs);
       clock.hold(ms, performance.now());
       el.currentTime = ms;
     };
