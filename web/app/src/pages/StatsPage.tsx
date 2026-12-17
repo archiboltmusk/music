@@ -173,6 +173,29 @@ export default function StatsPage() {
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.05] px-3 py-1.5 type-subhead-emphasized text-secondary hover:bg-white/[0.1] hover:text-primary"
+              onClick={() => {
+                const esc = (v: string) => `"${String(v || '').replace(/"/g, '""')}"`;
+                const rows = [
+                  'Artist,Track,Album,Timestamp',
+                  ...events.map((ev) => [esc(ev.artist), esc(ev.title), esc(ev.album ?? ''), esc(new Date(ev.startedAt).toISOString())].join(',')),
+                ];
+                const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'music-listening-history.csv';
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              title="Export listening history as CSV (OpenScrobbler / Last.fm)"
+            >
+              <span>Export CSV</span>
+            </button>
+          )}
+          {events.length > 0 && (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-pill border border-white/12 bg-white/[0.05] px-3 py-1.5 type-subhead-emphasized text-secondary hover:bg-white/[0.1] hover:text-primary"
               onClick={() => void clearListeningStats()}
               title="Reset local listening history"
             >

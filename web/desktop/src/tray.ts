@@ -338,6 +338,29 @@ export function updateTrayPlayback(raw: unknown, meta?: TrayRichMetadata): void 
           ? `${trackLabel}${formatSuffix} (Paused)`
           : 'Music',
     );
+    if (process.platform === 'darwin' && app.dock) {
+      app.dock.setMenu(
+        Menu.buildFromTemplate([
+          { label: `${trackLabel}${formatSuffix}`, enabled: false },
+          { type: 'separator' },
+          {
+            label: playbackState.playing ? 'Pause' : 'Play',
+            enabled: playbackState.hasTrack,
+            click: () => sendPlaybackAction(activeGetWindow!, 'togglePlay'),
+          },
+          {
+            label: 'Next',
+            enabled: playbackState.hasNext,
+            click: () => sendPlaybackAction(activeGetWindow!, 'next'),
+          },
+          {
+            label: 'Previous',
+            enabled: playbackState.hasTrack,
+            click: () => sendPlaybackAction(activeGetWindow!, 'previous'),
+          },
+        ]),
+      );
+    }
     if (process.platform !== 'darwin') {
       tray.setContextMenu(buildTrayMenu(activeGetWindow, activeCreateWindow));
     }

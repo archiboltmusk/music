@@ -230,6 +230,29 @@ export default function AddonsPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={async () => {
+                    try {
+                      const vercelUrl = 'https://bitchord-hires-addon-umber.vercel.app';
+                      const existing = duplicateOf(vercelUrl);
+                      if (!existing) {
+                        const cfg = await identifyAddon(vercelUrl).catch(() => null);
+                        if (cfg) addonsEditor.add(cfg);
+                      }
+                      const repoUrl = 'https://raw.githubusercontent.com/Akramx15/mornye-extensions/main/registry.json';
+                      if (!useAddonRegistry.getState().repos.some((r) => r.url === repoUrl)) {
+                        await useAddonRegistry.getState().addRepository(repoUrl).catch(() => null);
+                      }
+                      toast('Installed Recommended Hi-Res Pack (Vercel + 14-Extension Store)');
+                    } catch {
+                      toast('Could not install recommended pack');
+                    }
+                  }}
+                  className="rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1 type-caption-1 font-medium text-primary hover:bg-white/[0.12]"
+                >
+                  Recommended Pack
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     let disabled = 0;
                     for (const s of sources) {
