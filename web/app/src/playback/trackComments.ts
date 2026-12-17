@@ -65,6 +65,53 @@ export function toggleLikeTrackComment(videoId: string, commentId: string): Trac
   return getTrackComments(videoId);
 }
 
+import { getInnertube } from '@/playback/youtube/innertube';
+
+export interface YouTubeCommentItem {
+  id: string;
+  author: string;
+  avatarUrl: string | null;
+  text: string;
+  likes: string;
+  published: string;
+}
+
+const ytCache = new Map<string, YouTubeCommentItem[]>();
+
+export async function fetchYouTubeComments(videoId: string): Promise<YouTubeCommentItem[]> {
+  if (!videoId) return [];
+  const cached = ytCache.get(videoId);
+  if (cached) return cached;
+  try {
+    const yt = await getInnertube();
+    const res = await yt.getComments(videoId);
+    const items: YouTubeCommentItem[] = [];
+    for (const entry of res?.contents ?? []) {
+      const c = (entry as unknown as { comment?: Record<string, unknown> | null })?.comment ?? (entry as unknown as Record<string, unknown>);
+      if (!c) continue;
+      const authorObj = c.author as { name?: string; thumbnails?: Array<{ url?: string }> } | undefined;
+      const contentObj = c.content as { text?: string; toString?: () => string } | undefined;
+      const text = String(contentObj?.text ?? contentObj?.toString?.() ?? '').trim();
+      if (!text) continue;
+      const publishedObj = c.published as { text?: string } | undefined;
+      const likeStr = String((c as { vote_count?: string; like_count?: string }).vote_count ?? (c as { like_count?: string }).like_count ?? '');
+      items.push({
+        id: String((c as { comment_id?: string }).comment_id ?? `${items.length}`),
+        author: String(authorObj?.name ?? 'YouTube User'),
+        avatarUrl: authorObj?.thumbnails?.[0]?.url ?? null,
+        text,
+        likes: likeStr,
+        published: String(publishedObj?.text ?? ''),
+      });
+      if (items.length >= 40) break;
+    }
+    ytCache.set(videoId, items);
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 export function formatTimestampSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);

@@ -1,5 +1,5 @@
 import { ChevronDown, Heart, Maximize, MessageSquare, Minimize, Music, Sparkles, Tv2, Users, Video } from 'lucide-react';
-import { addTrackComment, formatTimestampSec, getTrackComments, toggleLikeTrackComment, type TrackComment } from '@/playback/trackComments';
+import { addTrackComment, fetchYouTubeComments, formatTimestampSec, getTrackComments, toggleLikeTrackComment, type TrackComment, type YouTubeCommentItem } from '@/playback/trackComments';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -1306,12 +1306,32 @@ export function FullScreenPlayer() {
 
 function TrackCommentsButton({ videoId }: { videoId: string }) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'youtube' | 'notes'>('youtube');
   const [draft, setDraft] = useState('');
   const [comments, setComments] = useState<TrackComment[]>(() => getTrackComments(videoId));
+  const [ytComments, setYtComments] = useState<YouTubeCommentItem[]>([]);
+  const [ytLoading, setYtLoading] = useState(false);
 
   useEffect(() => {
     setComments(getTrackComments(videoId));
+    setYtComments([]);
   }, [videoId]);
+
+  useEffect(() => {
+    if (!open || tab !== 'youtube' || !videoId) return;
+    let cancelled = false;
+    setYtLoading(true);
+    void fetchYouTubeComments(videoId)
+      .then((list) => {
+        if (!cancelled) setYtComments(list);
+      })
+      .finally(() => {
+        if (!cancelled) setYtLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, videoId]);
 
   if (!videoId) return null;
 
@@ -1334,60 +1354,116 @@ function TrackCommentsButton({ videoId }: { videoId: string }) {
         <MessageSquare size={16} />
       </button>
       {open && (
-        <div className="liquid-glass absolute right-0 bottom-11 z-40 w-80 rounded-[18px] border border-white/14 p-3.5 shadow-2xl">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="type-subhead-emphasized text-primary">Track Comments</span>
-            <span className="type-caption-1 text-secondary">{comments.length}</span>
+        <div className="liquid-glass absolute right-0 bottom-11 z-40 w-84 rounded-[18px] border border-white/14 p-3.5 shadow-2xl">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <span className="type-subhead-emphasized text-primary">Comments</span>
+            <div className="flex rounded-full bg-white/[0.06] p-0.5 text-[11px] font-medium">
+              <button
+                type="button"
+                onClick={() => setTab('youtube')}
+                className={`rounded-full px-2.5 py-0.5 transition-colors ${tab === 'youtube' ? 'bg-white/[0.16] text-primary' : 'text-secondary hover:text-primary'}`}
+              >
+                YouTube
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('notes')}
+                className={`rounded-full px-2.5 py-0.5 transition-colors ${tab === 'notes' ? 'bg-white/[0.16] text-primary' : 'text-secondary hover:text-primary'}`}
+              >
+                My Notes ({comments.length})
+              </button>
+            </div>
           </div>
-          <div className="mb-2.5 flex max-h-52 flex-col gap-2 overflow-y-auto pr-1">
-            {comments.length === 0 ? (
-              <div className="py-4 text-center type-caption-1 text-secondary">
-                No comments yet. Pin a note at the current timestamp!
-              </div>
-            ) : (
-              comments.map((c) => (
-                <div key={c.id} className="rounded-[12px] bg-white/[0.05] px-2.5 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => usePlayer.getState().seek(c.timeSec)}
-                      className="rounded-full bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-white/[0.2]"
-                    >
-                      @{formatTimestampSec(c.timeSec)}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setComments(toggleLikeTrackComment(videoId, c.id))}
-                      className={`inline-flex items-center gap-1 text-[11px] ${c.liked ? 'text-rose-400' : 'text-secondary hover:text-primary'}`}
-                    >
-                      <Heart size={11} fill={c.liked ? 'currentColor' : 'none'} />
-                      <span>{c.likes}</span>
-                    </button>
+
+          {tab === 'youtube' ? (
+            <div className="flex max-h-64 flex-col gap-2 overflow-y-auto pr-1">
+              {ytLoading ? (
+                <div className="py-6 text-center type-caption-1 text-secondary">Loading YouTube comments…</div>
+              ) : ytComments.length === 0 ? (
+                <div className="py-6 text-center type-caption-1 text-secondary">No YouTube comments available for this track.</div>
+              ) : (
+                ytComments.map((yc) => {
+                  const tsMatch = /\b(\d{1,2}):(\d{2})\b/.exec(yc.text);
+                  const tsSec = tsMatch ? Number(tsMatch[1]) * 60 + Number(tsMatch[2]) : null;
+                  return (
+                    <div key={yc.id} className="rounded-[12px] bg-white/[0.05] px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] font-semibold text-primary">{yc.author}</span>
+                        <span className="shrink-0 text-[10px] text-tertiary">{yc.published}</span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap type-caption-1 text-primary/90">{yc.text}</p>
+                      <div className="mt-1.5 flex items-center justify-between">
+                        {tsSec !== null ? (
+                          <button
+                            type="button"
+                            onClick={() => usePlayer.getState().seek(tsSec)}
+                            className="rounded-full bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-white/[0.2]"
+                          >
+                            Jump @{formatTimestampSec(tsSec)}
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        {yc.likes && <span className="text-[10px] text-secondary">♥ {yc.likes}</span>}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="mb-2.5 flex max-h-52 flex-col gap-2 overflow-y-auto pr-1">
+                {comments.length === 0 ? (
+                  <div className="py-4 text-center type-caption-1 text-secondary">
+                    No notes yet. Pin a note at the current timestamp!
                   </div>
-                  <div className="mt-1 type-footnote text-primary">{c.text}</div>
-                </div>
-              ))
-            )}
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submit();
-              }}
-              placeholder="Comment at current time…"
-              className="min-w-0 flex-1 rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-caption-1 text-primary placeholder:text-tertiary outline-none focus:border-white/25"
-            />
-            <button
-              type="button"
-              onClick={submit}
-              className="rounded-pill bg-key-bg px-3 py-1.5 type-caption-1 font-semibold text-white hover:opacity-90"
-            >
-              Post
-            </button>
-          </div>
+                ) : (
+                  comments.map((c) => (
+                    <div key={c.id} className="rounded-[12px] bg-white/[0.05] px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => usePlayer.getState().seek(c.timeSec)}
+                          className="rounded-full bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-white/[0.2]"
+                        >
+                          @{formatTimestampSec(c.timeSec)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setComments(toggleLikeTrackComment(videoId, c.id))}
+                          className={`inline-flex items-center gap-1 text-[11px] ${c.liked ? 'text-rose-400' : 'text-secondary hover:text-primary'}`}
+                        >
+                          <Heart size={11} fill={c.liked ? 'currentColor' : 'none'} />
+                          <span>{c.likes}</span>
+                        </button>
+                      </div>
+                      <div className="mt-1 type-footnote text-primary">{c.text}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submit();
+                  }}
+                  placeholder="Comment at current time…"
+                  className="min-w-0 flex-1 rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-caption-1 text-primary placeholder:text-tertiary outline-none focus:border-white/25"
+                />
+                <button
+                  type="button"
+                  onClick={submit}
+                  className="rounded-pill bg-key-bg px-3 py-1.5 type-caption-1 font-semibold text-white hover:opacity-90"
+                >
+                  Post
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>
