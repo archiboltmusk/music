@@ -10,6 +10,7 @@ export type EqPresetId =
   | 'hd600'
   | 'bose-qc'
   | 'beats-studio'
+  | 'goboult-fluid-x-pro'
   | 'bass-boost'
   | 'vocal-clarity'
   | 'custom';
@@ -65,6 +66,12 @@ export const EQ_PRESETS: readonly EqPreset[] = [
     label: 'Beats Studio (AutoEQ)',
     description: 'Harman target: balances heavy bass & lifts vocal clarity',
     bands: [-2.0, -3.5, -2.5, -0.5, 1.0, 2.0, 2.5, 2.0, 1.0, 1.5],
+  },
+  {
+    id: 'goboult-fluid-x-pro',
+    label: 'GOBOULT Fluid X Pro (3.5mm Aux)',
+    description: 'Harman target: tightens mid-bass warmth & opens vocal clarity over aux',
+    bands: [1.0, -1.5, -2.5, -1.0, 0.5, 1.5, 2.5, 2.0, 0.5, 1.0],
   },
   {
     id: 'bass-boost',
