@@ -674,6 +674,13 @@ function AudioPipelineModal() {
             )}
             <button
               type="button"
+              onClick={() => usePlayer.getState().setBitPerfectMode(!bitPerfectMode)}
+              className={`cursor-pointer rounded-pill border px-3 py-1 text-[12px] font-medium transition-colors ${bitPerfectMode ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.15]'}`}
+            >
+              {bitPerfectMode ? 'Bit-Perfect: On' : 'Bit-Perfect 3.5mm DAC'}
+            </button>
+            <button
+              type="button"
               onClick={() => setDirectStream(!directStream)}
               className={`cursor-pointer rounded-pill border px-3 py-1 text-[12px] font-medium transition-colors ${directStream ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.15]'}`}
             >

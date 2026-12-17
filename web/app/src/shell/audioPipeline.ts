@@ -222,6 +222,10 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
         ? 'None (Passthrough)'
         : 'Web Audio SRC';
   const isBluetoothOut = runtime.hardwareTransportType === 'bluetooth' || runtime.isAirPods;
+  const isWiredJack =
+    !isBluetoothOut &&
+    (/built-?in|wired/i.test(runtime.hardwareTransportType ?? '') ||
+      /external headphones|wired|3\.5|headphone jack/i.test(input.outputDeviceLabel ?? ''));
   const resamplerQuality =
     !stream || !bothRatesKnown
       ? '—'
@@ -434,6 +438,17 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
                       ? `HFP (${formatSampleRate(runtime.hardwareSampleRateHz)} Call Mode — Degraded)`
                       : 'A2DP (44.1 kHz Stereo)',
                   accent: (runtime.hardwareSampleRateHz && runtime.hardwareSampleRateHz < 44100 ? 'muted' : 'good') as 'muted' | 'good',
+                },
+              ]
+            : []),
+          ...(isWiredJack
+            ? [
+                {
+                  label: 'Wired 3.5mm DAC',
+                  value: runtime.exclusiveModeActive
+                    ? `Bit-Exact (${formatSampleRate(runtime.hardwareSampleRateHz ?? 96000)} Mac DAC)`
+                    : '24-bit / 96 kHz Capable (Enable Bit-Perfect for Passthrough)',
+                  accent: (runtime.exclusiveModeActive ? 'good' : undefined) as 'good' | undefined,
                 },
               ]
             : []),
