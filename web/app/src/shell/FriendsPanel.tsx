@@ -194,6 +194,8 @@ export function FriendsPanel() {
   const [codeInput, setCodeInput] = useState('');
   const [addFeedback, setAddFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [showRadar, setShowRadar] = useState(false);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftBio, setDraftBio] = useState('');
   const [filter, setFilter] = useState<ActivityFilter>('all');
@@ -575,6 +577,79 @@ export function FriendsPanel() {
             )}
           </section>
         )}
+
+        {/* Local Listenings Radar Map */}
+        <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[12px] font-semibold text-primary">Local Listenings Radar</p>
+              <p className="text-[10px] text-tertiary">
+                {mergedFriends.filter((f) => f.nowPlaying).length} live pins · city-level privacy
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRadar((v) => !v)}
+              className="rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-white/[0.14]"
+            >
+              {showRadar ? 'Hide Map' : 'Open Map'}
+            </button>
+          </div>
+          {showRadar && (
+            <div className="mt-2.5">
+              <div className="relative h-44 w-full overflow-hidden rounded-xl border border-white/10 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.06)_0%,rgba(12,13,18,0.95)_75%)]">
+                <div className="pointer-events-none absolute inset-4 rounded-full border border-white/[0.06]" />
+                <div className="pointer-events-none absolute inset-10 rounded-full border border-white/[0.06]" />
+                <div className="pointer-events-none absolute top-1/2 left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.9)]" />
+                {mergedFriends
+                  .filter((f) => f.nowPlaying)
+                  .slice(0, 12)
+                  .map((f, idx) => {
+                    let h = 0;
+                    for (let i = 0; i < f.userId.length; i++) h = (h * 31 + f.userId.charCodeAt(i)) | 0;
+                    const angle = ((Math.abs(h) % 360) * Math.PI) / 180;
+                    const radius = 22 + ((idx * 13 + (Math.abs(h) % 24)) % 22);
+                    const left = 50 + Math.cos(angle) * radius;
+                    const top = 50 + Math.sin(angle) * radius;
+                    const active = selectedPinId === f.userId;
+                    return (
+                      <button
+                        key={f.userId}
+                        type="button"
+                        onClick={() => setSelectedPinId(f.userId)}
+                        style={{ left: `${left}%`, top: `${top}%` }}
+                        title={`${f.displayName}: ${f.nowPlaying?.title}`}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow transition-transform hover:scale-110 ${active ? 'z-20 border-emerald-300 bg-emerald-500/30 text-white' : 'border-white/20 bg-black/70 text-primary'}`}
+                      >
+                        {f.displayName.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+              </div>
+              {(() => {
+                const pin = mergedFriends.find((f) => f.userId === selectedPinId && f.nowPlaying);
+                if (!pin || !pin.nowPlaying) return null;
+                return (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-white/[0.05] px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] font-semibold text-primary">{pin.nowPlaying.title}</p>
+                      <p className="truncate text-[10px] text-secondary">
+                        {pin.displayName} · {pin.nowPlaying.artist}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void playFriendTrack(pin, 'nowPlaying')}
+                      className="shrink-0 rounded-full bg-key-bg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                    >
+                      Listen
+                    </button>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </section>
 
         {/* Add BitChord Friend by Code */}
         <section>

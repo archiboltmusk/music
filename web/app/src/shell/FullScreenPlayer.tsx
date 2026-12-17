@@ -1,4 +1,5 @@
-import { ChevronDown, Maximize, Minimize, Music, Sparkles, Tv2, Users, Video } from 'lucide-react';
+import { ChevronDown, Heart, Maximize, MessageSquare, Minimize, Music, Sparkles, Tv2, Users, Video } from 'lucide-react';
+import { addTrackComment, formatTimestampSec, getTrackComments, toggleLikeTrackComment, type TrackComment } from '@/playback/trackComments';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -22,7 +23,7 @@ import { VideoSurface } from '@/components/music/VideoSurface';
 import { useTrackMotion } from '@/data/apple/motionArt';
 import { highestArtwork, sizedArtwork } from '@/lib/artwork';
 import { useVersionSwitch } from '@/playback/versionSwitch';
-import { convertVersion, getAudioAnalyser, usePlayer } from '@/state/player';
+import { convertVersion, getAudioAnalyser, getPlayhead, usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { desktop } from '@/desktop';
 import { useHasVideo } from '@/state/video';
@@ -1296,8 +1297,99 @@ export function FullScreenPlayer() {
             <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]" />
           )}
         </button>
+        <TrackCommentsButton videoId={nowPlaying?.videoId ?? ''} />
       </div>
       </div>
     </>
+  );
+}
+
+function TrackCommentsButton({ videoId }: { videoId: string }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [comments, setComments] = useState<TrackComment[]>(() => getTrackComments(videoId));
+
+  useEffect(() => {
+    setComments(getTrackComments(videoId));
+  }, [videoId]);
+
+  if (!videoId) return null;
+
+  const submit = () => {
+    if (!draft.trim()) return;
+    const sec = getPlayhead()?.sec ?? 0;
+    setComments(addTrackComment(videoId, sec, 'You', draft));
+    setDraft('');
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="grid size-8 cursor-pointer place-items-center rounded-full text-secondary transition-colors hover:text-primary aria-pressed:text-primary"
+        aria-label="Track Comments"
+        aria-pressed={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MessageSquare size={16} />
+      </button>
+      {open && (
+        <div className="liquid-glass absolute right-0 bottom-11 z-40 w-80 rounded-[18px] border border-white/14 p-3.5 shadow-2xl">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="type-subhead-emphasized text-primary">Track Comments</span>
+            <span className="type-caption-1 text-secondary">{comments.length}</span>
+          </div>
+          <div className="mb-2.5 flex max-h-52 flex-col gap-2 overflow-y-auto pr-1">
+            {comments.length === 0 ? (
+              <div className="py-4 text-center type-caption-1 text-secondary">
+                No comments yet. Pin a note at the current timestamp!
+              </div>
+            ) : (
+              comments.map((c) => (
+                <div key={c.id} className="rounded-[12px] bg-white/[0.05] px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => usePlayer.getState().seek(c.timeSec)}
+                      className="rounded-full bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-white/[0.2]"
+                    >
+                      @{formatTimestampSec(c.timeSec)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setComments(toggleLikeTrackComment(videoId, c.id))}
+                      className={`inline-flex items-center gap-1 text-[11px] ${c.liked ? 'text-rose-400' : 'text-secondary hover:text-primary'}`}
+                    >
+                      <Heart size={11} fill={c.liked ? 'currentColor' : 'none'} />
+                      <span>{c.likes}</span>
+                    </button>
+                  </div>
+                  <div className="mt-1 type-footnote text-primary">{c.text}</div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submit();
+              }}
+              placeholder="Comment at current time…"
+              className="min-w-0 flex-1 rounded-pill border border-white/12 bg-white/[0.06] px-3 py-1.5 type-caption-1 text-primary placeholder:text-tertiary outline-none focus:border-white/25"
+            />
+            <button
+              type="button"
+              onClick={submit}
+              className="rounded-pill bg-key-bg px-3 py-1.5 type-caption-1 font-semibold text-white hover:opacity-90"
+            >
+              Post
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
