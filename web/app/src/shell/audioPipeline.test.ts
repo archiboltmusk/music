@@ -111,7 +111,7 @@ describe('buildAudioPipeline', () => {
     expect(track.find((r) => r.label === 'PCM rate')?.value).toBe('4608 kbps');
 
     const resampler = model.stages[2]!.rows;
-    expect(resampler.find((r) => r.label === 'Quality')?.value).toBe('Resampled');
+    expect(resampler.find((r) => r.label === 'Quality')?.value).toBe('Downsampled (loses >Nyquist)');
 
     const dsp = model.stages[3]!.rows;
     expect(dsp.find((r) => r.label === 'Bit-exact')?.value).toBe('No — resampled (96.0 kHz → 48.0 kHz)');
@@ -230,7 +230,7 @@ describe('buildAudioPipeline', () => {
 
     const resampler = model.stages[2]!.rows;
     expect(resampler.find((r) => r.label === 'Type')?.value).toBe('Web Audio SRC');
-    expect(resampler.find((r) => r.label === 'Quality')?.value).toBe('Resampled');
+    expect(resampler.find((r) => r.label === 'Quality')?.value).toBe('Resampled (Web Audio 48.0 kHz vs DAC 96.0 kHz)');
 
     const dsp = model.stages[3]!.rows;
     expect(dsp.find((r) => r.label === 'Bit-exact')?.value).toBe('No — Web Audio SRC (48.0 kHz → 96.0 kHz)');

@@ -11,6 +11,9 @@ export interface DailyMix {
   id: string;
   title: string;
   subtitle: string;
+  eyebrow: string;
+  mood: 'focus' | 'chill' | 'energy';
+  artistsLine: string;
   gradient: string;
   tracks: Track[];
 }
@@ -107,6 +110,38 @@ function spaceArtists(tracks: Track[], limit: number): Track[] {
   return out;
 }
 
+const BUCKET_MOOD: Record<TimeBucket, DailyMix['mood']> = {
+  morning: 'focus',
+  afternoon: 'energy',
+  evening: 'chill',
+  night: 'chill',
+};
+
+const BUCKET_LABEL: Record<TimeBucket, string> = {
+  morning: 'MORNING',
+  afternoon: 'AFTERNOON',
+  evening: 'EVENING',
+  night: 'LATE NIGHT',
+};
+
+function formatArtistsLine(tracks: Track[]): string {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const t of tracks) {
+    const primary = t.artists[0]?.name?.trim();
+    if (!primary) continue;
+    const key = primary.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(primary);
+    if (names.length >= 3) break;
+  }
+  if (names.length === 0) return '';
+  if (names.length === 1) return `Featuring ${names[0]}`;
+  if (names.length === 2) return `${names[0]} & ${names[1]}`;
+  return `${names[0]}, ${names[1]} & ${names[2]}`;
+}
+
 export function buildDailyMixes(
   events: PlayEvent[],
   fallbackTracks: Track[],
@@ -140,40 +175,49 @@ export function buildDailyMixes(
     return item.score * (0.65 + bayes * 0.7);
   };
 
-  const bucketTracks = [...bucketScores.values()]
-    .filter((x) => x.score > 0)
-    .sort((a, b) => applyRewardBoost(b) - applyRewardBoost(a))
-    .map((x) => eventToTrack(x.event));
-  const timeMixTracks = spaceArtists(dedupeTracks([...bucketTracks, ...fallback]), 20);
-
-  // 2. On Repeat Mix: most listened with recency + completion weighting.
+  // On Repeat Mix: most listened with recency + completion weighting.
   const repeatTracks = [...overallScores.values()]
     .filter((x) => x.score > 0)
     .sort((a, b) => applyRewardBoost(b) - applyRewardBoost(a))
     .map((x) => eventToTrack(x.event));
   const onRepeatMixTracks = spaceArtists(dedupeTracks([...repeatTracks, ...fallback]), 20);
+  const repeatLeadIds = new Set(onRepeatMixTracks.slice(0, 8).map((t) => t.videoId));
 
-  // 3. Fresh Rotation Mix: Wundt-curve ~25% familiar anchors + ~75% Thompson-Sampling/mood-ranked discovery.
-  const topIds = new Set(repeatTracks.slice(0, 5).map((t) => t.videoId));
-  const anchorTracks = repeatTracks.slice(0, 5);
-  const freshPool = fallback.filter((t) => !topIds.has(t.videoId));
+  // Time-of-Day Mix: prioritize bucket-specific tracks before filling with non-repeat fallback tracks.
+  const bucketTracks = [...bucketScores.values()]
+    .filter((x) => x.score > 0)
+    .sort((a, b) => applyRewardBoost(b) - applyRewardBoost(a))
+    .map((x) => eventToTrack(x.event));
+  const nonRepeatFallback = fallback.filter((t) => !repeatLeadIds.has(t.videoId));
+  const timeMixTracks = spaceArtists(
+    dedupeTracks([...bucketTracks, ...nonRepeatFallback, ...fallback]),
+    20,
+  );
+
+  // Fresh Rotation Mix: exclude On Repeat's top tracks when alternatives exist so mixes feel genuinely distinct.
+  const freshPool = fallback.filter((t) => !repeatLeadIds.has(t.videoId));
   const daySeed = Math.floor(nowMs / (24 * 60 * 60 * 1000));
+  const activeFreshPool = freshPool.length >= 4 ? freshPool : fallback;
   const rotatedPool =
-    freshPool.length > 0
-      ? [...freshPool.slice(daySeed % freshPool.length), ...freshPool.slice(0, daySeed % freshPool.length)]
+    activeFreshPool.length > 0
+      ? [
+          ...activeFreshPool.slice(daySeed % activeFreshPool.length),
+          ...activeFreshPool.slice(0, daySeed % activeFreshPool.length),
+        ]
       : fallback;
 
+  const anchorTracks = freshPool.length >= 8 ? [] : repeatTracks.slice(0, 2);
   const rankedDiscovery = buildMoodRankedAutoplayDetailed({
-    existing: anchorTracks.slice(0, 2),
+    existing: anchorTracks,
     radioCandidates: rotatedPool.map((track) => ({ track, isVideo: false })),
-    limit: 16,
-    discoveryRatio: 0.45,
+    limit: 20,
+    discoveryRatio: 0.6,
     energyArc: 'build',
     now,
   }).map((r) => r.track);
 
   const freshMixTracks = spaceArtists(
-    dedupeTracks([...rankedDiscovery.slice(0, 15), ...anchorTracks, ...rotatedPool]),
+    dedupeTracks([...rankedDiscovery, ...rotatedPool]),
     20,
   );
 
@@ -182,6 +226,9 @@ export function buildDailyMixes(
       id: `daily:${bucket}`,
       title: meta.title,
       subtitle: meta.subtitle,
+      eyebrow: `${BUCKET_LABEL[bucket]} · ${timeMixTracks.length} SONGS`,
+      mood: BUCKET_MOOD[bucket],
+      artistsLine: formatArtistsLine(timeMixTracks),
       gradient: meta.gradient,
       tracks: timeMixTracks,
     },
@@ -189,6 +236,9 @@ export function buildDailyMixes(
       id: 'daily:repeat',
       title: 'On Repeat',
       subtitle: 'Your most-played tracks right now',
+      eyebrow: `ROTATION · ${onRepeatMixTracks.length} SONGS`,
+      mood: 'energy',
+      artistsLine: formatArtistsLine(onRepeatMixTracks),
       gradient: 'from-emerald-500/30 via-teal-500/15 to-transparent',
       tracks: onRepeatMixTracks,
     },
@@ -196,14 +246,23 @@ export function buildDailyMixes(
       id: 'daily:discovery',
       title: 'Fresh Rotation',
       subtitle: 'Adjacent discoveries & rediscovered gems',
+      eyebrow: `DISCOVERY · ${freshMixTracks.length} SONGS`,
+      mood: 'focus',
+      artistsLine: formatArtistsLine(freshMixTracks),
       gradient: 'from-purple-500/30 via-pink-500/15 to-transparent',
       tracks: freshMixTracks,
     },
   ];
 
-  // 4. Taste-Persona Clustering (Tier 3): partition rich listening histories (>=12 events) into distinct sonic personas.
+  // Taste-Persona Clustering (Tier 3): only include persona cards with <60% overlap with the base 3 mixes.
   if (events.length >= 12) {
-    const personaMixes = buildTastePersonaMixes(repeatTracks, moodProfile);
+    const baseIds = new Set(baseMixes.flatMap((m) => m.tracks.slice(0, 12).map((t) => t.videoId)));
+    const personaMixes = buildTastePersonaMixes(repeatTracks, moodProfile).filter((mix) => {
+      if (mix.tracks.length < 4) return false;
+      if (repeatTracks.length < 20) return true;
+      const overlap = mix.tracks.filter((t) => baseIds.has(t.videoId)).length;
+      return overlap / mix.tracks.length < 0.6;
+    });
     baseMixes.push(...personaMixes);
   }
 
@@ -214,6 +273,8 @@ interface PersonaSpec {
   id: string;
   title: string;
   subtitle: string;
+  eyebrow: string;
+  mood: DailyMix['mood'];
   gradient: string;
   centroid: [number, number, number];
 }
@@ -223,6 +284,8 @@ const PERSONA_SPECS: readonly PersonaSpec[] = [
     id: 'persona:driving',
     title: 'High-Energy & Driving',
     subtitle: 'Your upbeat, high-BPM momentum tracks',
+    eyebrow: 'ENERGY',
+    mood: 'energy',
     gradient: 'from-orange-500/30 via-red-500/15 to-transparent',
     centroid: [0.8, 0.68, 0.7],
   },
@@ -230,6 +293,8 @@ const PERSONA_SPECS: readonly PersonaSpec[] = [
     id: 'persona:acoustic',
     title: 'Late-Night Acoustic',
     subtitle: 'Tender, low-key & atmospheric cuts',
+    eyebrow: 'CHILL',
+    mood: 'chill',
     gradient: 'from-slate-500/35 via-indigo-500/15 to-transparent',
     centroid: [0.3, 0.32, 0.25],
   },
@@ -237,6 +302,8 @@ const PERSONA_SPECS: readonly PersonaSpec[] = [
     id: 'persona:chill',
     title: 'Melodic Chill',
     subtitle: 'Warm mid-tempo grooves from your rotation',
+    eyebrow: 'FOCUS',
+    mood: 'focus',
     gradient: 'from-teal-500/30 via-cyan-500/15 to-transparent',
     centroid: [0.48, 0.58, 0.42],
   },
@@ -291,12 +358,16 @@ function buildTastePersonaMixes(
     const spec = PERSONA_SPECS[c]!;
     const clusterTracks = points.filter((_, idx) => assignments[idx] === c).map((p) => p.track);
     if (clusterTracks.length >= 4) {
+      const spaced = spaceArtists(clusterTracks, 20);
       mixes.push({
         id: spec.id,
         title: spec.title,
         subtitle: spec.subtitle,
+        eyebrow: `${spec.eyebrow} · ${spaced.length} SONGS`,
+        mood: spec.mood,
+        artistsLine: formatArtistsLine(spaced),
         gradient: spec.gradient,
-        tracks: spaceArtists(clusterTracks, 20),
+        tracks: spaced,
       });
     }
   }
@@ -361,4 +432,68 @@ export async function buildFriendBlendTracks(
   );
   const friendPool = dedupeTracks(friendResults.flat()).slice(0, 12);
   return interleaveBlendTracks(ownPool, friendPool, 24);
+}
+
+/**
+ * Asynchronously enriches Fresh Rotation and persona Daily Mixes with ~35% fresh
+ * canonical tracks from open multi-source discovery and All-Time Icons so mixes
+ * don't grow stale reshuffling only local listening history.
+ */
+export async function enrichDailyMixesWithDiscovery(
+  mixes: DailyMix[],
+  events: PlayEvent[],
+  languages: readonly string[] = ['hindi', 'english', 'punjabi'],
+): Promise<DailyMix[]> {
+  if (!mixes.length) return mixes;
+  const { fetchAllTimeIconsTracks, fetchOpenDiscoveryCandidates } = await import('./openDiscovery');
+
+  const seedEvents = [...events]
+    .filter((e) => e.listenedSec >= 60 && e.videoId && !e.videoId.startsWith('src:'))
+    .sort((a, b) => b.startedAt - a.startedAt);
+  const seedTracks: Track[] = [];
+  const seenSeed = new Set<string>();
+  for (const e of seedEvents) {
+    if (seenSeed.has(e.videoId)) continue;
+    seenSeed.add(e.videoId);
+    seedTracks.push(eventToTrack(e));
+    if (seedTracks.length >= 2) break;
+  }
+
+  const [iconTracks, ...discBatches] = await Promise.all([
+    fetchAllTimeIconsTracks(languages, 12).catch(() => [] as Track[]),
+    ...seedTracks.map((seed) => fetchOpenDiscoveryCandidates(seed, 8).catch(() => [])),
+  ]);
+
+  const freshDiscoveryTracks = dedupeTracks([
+    ...discBatches.flat().map((c) => c.track),
+    ...iconTracks,
+  ]);
+  if (!freshDiscoveryTracks.length) return mixes;
+
+  return mixes.map((mix) => {
+    const isFresh = mix.id === 'daily:discovery';
+    const isPersona = mix.id.startsWith('persona:');
+    if (!isFresh && !isPersona) return mix;
+
+    const existingIds = new Set(mix.tracks.map((t) => t.videoId));
+    const novel = freshDiscoveryTracks.filter((t) => !existingIds.has(t.videoId));
+    if (!novel.length) return mix;
+
+    const injectCount = isFresh ? 8 : 6;
+    const baseKeep = Math.max(4, 20 - injectCount);
+    // Keep the first 4 tracks anchored so the 2x2 cover collage and artist line never jump after load.
+    const head = mix.tracks.slice(0, 4);
+    const tail = interleaveBlendTracks(
+      mix.tracks.slice(4, baseKeep),
+      novel.slice(0, injectCount),
+      20 - head.length,
+    );
+    const merged = [...head, ...tail];
+    return {
+      ...mix,
+      eyebrow: mix.eyebrow.replace(/\d+\s+SONGS/, `${merged.length} SONGS`),
+      artistsLine: formatArtistsLine(merged),
+      tracks: merged,
+    };
+  });
 }
