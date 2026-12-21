@@ -9,6 +9,8 @@ import {
   isDspBypassed,
   normalizeEqBands,
   presetBandsFor,
+  resolveOutputDeviceProfile,
+  upsertOutputDeviceProfile,
 } from './audioDsp';
 
 describe('audioDsp', () => {
@@ -53,5 +55,37 @@ describe('audioDsp', () => {
     expect(detectAutoEqPreset('Bose QuietComfort Ultra')).toBe('bose-qc');
     expect(detectAutoEqPreset('Beats Studio Pro')).toBe('beats-studio');
     expect(detectAutoEqPreset('MacBook Pro Speakers')).toBeNull();
+  });
+
+  it('persists and resolves per-output device AutoEQ and bit-perfect profiles', () => {
+    const profiles = upsertOutputDeviceProfile({}, {
+      deviceId: 'dac-fiio-btr5',
+      deviceName: 'FiiO BTR5',
+      eqEnabled: true,
+      eqPreset: 'hd600',
+      bitPerfect: true,
+      updatedAt: 100,
+    });
+
+    expect(resolveOutputDeviceProfile(profiles, 'FiiO BTR5', false, 'dac-fiio-btr5')).toMatchObject({
+      source: 'saved',
+      bitPerfect: true,
+      eqEnabled: false,
+      eqPreset: 'hd600',
+    });
+
+    expect(resolveOutputDeviceProfile(profiles, 'WH-1000XM5', false, 'bt-xm5')).toMatchObject({
+      source: 'autoeq',
+      bitPerfect: false,
+      eqEnabled: true,
+      eqPreset: 'sony-xm5',
+    });
+
+    expect(resolveOutputDeviceProfile(profiles, 'MacBook Pro Speakers', false, 'builtin')).toMatchObject({
+      source: 'none',
+      bitPerfect: false,
+      eqEnabled: false,
+      eqPreset: 'flat',
+    });
   });
 });

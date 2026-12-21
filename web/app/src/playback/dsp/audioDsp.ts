@@ -1,5 +1,8 @@
 export const EQ_BAND_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 
+/** Per-band Q factors: tighter peaking on 125–250 Hz cuts muddiness without thinning vocals or kick punch. */
+export const EQ_BAND_Q = [0.7, 1.2, 1.8, 1.6, 1.2, 1.2, 1.4, 1.4, 1.1, 0.7] as const;
+
 export type EqBands = readonly [number, number, number, number, number, number, number, number, number, number];
 
 export type EqPresetId =
@@ -11,9 +14,13 @@ export type EqPresetId =
   | 'bose-qc'
   | 'beats-studio'
   | 'goboult-fluid-x-pro'
+  | 'goboult-fluid-x-pro-anc'
   | 'bass-boost'
   | 'vocal-clarity'
+  | 'cafe-warm'
+  | 'bar-bass'
   | 'custom';
+
 
 export interface EqPreset {
   id: EqPresetId;
@@ -74,6 +81,12 @@ export const EQ_PRESETS: readonly EqPreset[] = [
     bands: [1.0, -1.5, -2.5, -1.0, 0.5, 1.5, 2.5, 2.0, 0.5, 1.0],
   },
   {
+    id: 'goboult-fluid-x-pro-anc',
+    label: 'GOBOULT Fluid X Pro (Wireless ANC)',
+    description: 'Cuts ANC mid-bass bloom & restores SBC/AAC upper air over Bluetooth',
+    bands: [1.0, -2.5, -3.0, -1.5, 0.5, 1.5, 2.5, 2.5, 1.5, 2.0],
+  },
+  {
     id: 'bass-boost',
     label: 'Deep Bass',
     description: 'Clean sub-bass & punch without muddying vocals',
@@ -84,6 +97,18 @@ export const EQ_PRESETS: readonly EqPreset[] = [
     label: 'Vocal Clarity',
     description: 'Brings lead vocals & acoustic detail forward',
     bands: [-1.5, -1.0, -1.0, -0.5, 1.5, 2.5, 3.0, 2.0, 1.0, 0.5],
+  },
+  {
+    id: 'cafe-warm',
+    label: 'Café Warm (Room)',
+    description: 'Gentle 250 Hz mud cut & soft vocal dip so music stays under conversation',
+    bands: [-0.5, 0.5, 0.5, -2.0, -1.0, -0.5, -1.5, -1.5, 0.5, 0.5],
+  },
+  {
+    id: 'bar-bass',
+    label: 'Bar & Lounge Bass',
+    description: 'Warm sub-bass & tight low-end lift for low-ceiling bars and lounges',
+    bands: [3.5, 3.0, 1.5, -0.5, -0.5, 0, 0.5, 1.0, 1.5, 1.0],
   },
 ];
 
@@ -138,7 +163,112 @@ export function detectAutoEqPreset(deviceName: string | null | undefined, isAirP
   if (/\b(?:hd\s?600|hd\s?650|hd\s?6xx)\b/i.test(name)) return 'hd600';
   if (/\bbose\b.*\b(?:quietcomfort|qc\s?\d+|ultra)\b/i.test(name)) return 'bose-qc';
   if (/\bbeats\b.*\b(?:studio|solo)\b/i.test(name)) return 'beats-studio';
+  if (/\b(?:goboult|boult)\b.*\bfluid\s?x\b|\bfluid\s?x\s?pro\b/i.test(name)) {
+    return /\banc\b/i.test(name) ? 'goboult-fluid-x-pro-anc' : 'goboult-fluid-x-pro';
+  }
   return null;
+}
+
+export interface OutputDeviceProfile {
+  deviceId: string;
+  deviceName?: string;
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqBands?: number[];
+  bitPerfect: boolean;
+  updatedAt: number;
+}
+
+const OUTPUT_PROFILES_KEY = 'bitchord:output-device-profiles';
+const MAX_OUTPUT_PROFILES = 32;
+
+export function loadOutputDeviceProfiles(): Record<string, OutputDeviceProfile> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(OUTPUT_PROFILES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, OutputDeviceProfile>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveOutputDeviceProfiles(profiles: Record<string, OutputDeviceProfile>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(OUTPUT_PROFILES_KEY, JSON.stringify(profiles));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Stores or updates an output device's AutoEQ & bit-perfect preference,
+ * capping persisted history to the 32 most recently updated devices.
+ */
+export function upsertOutputDeviceProfile(
+  profiles: Record<string, OutputDeviceProfile>,
+  profile: Omit<OutputDeviceProfile, 'updatedAt'> & { updatedAt?: number },
+): Record<string, OutputDeviceProfile> {
+  const id = profile.deviceId.trim();
+  if (!id) return profiles;
+  const next: Record<string, OutputDeviceProfile> = {
+    ...profiles,
+    [id]: {
+      deviceId: id,
+      ...(profile.deviceName ? { deviceName: profile.deviceName.trim() } : {}),
+      eqEnabled: Boolean(profile.eqEnabled),
+      eqPreset: profile.eqPreset,
+      ...(profile.eqBands ? { eqBands: normalizeEqBands(profile.eqBands) } : {}),
+      bitPerfect: Boolean(profile.bitPerfect),
+      updatedAt: profile.updatedAt ?? Date.now(),
+    },
+  };
+  const entries = Object.entries(next);
+  if (entries.length <= MAX_OUTPUT_PROFILES) return next;
+  entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  return Object.fromEntries(entries.slice(0, MAX_OUTPUT_PROFILES));
+}
+
+/**
+ * Resolves the DSP profile for the active audio output: checks exact saved `deviceId`
+ * first, then falls back to Harman-target `detectAutoEqPreset` auto-matching.
+ */
+export function resolveOutputDeviceProfile(
+  profiles: Record<string, OutputDeviceProfile>,
+  deviceName: string | null | undefined,
+  isAirPods = false,
+  deviceId?: string | null,
+): { source: 'saved' | 'autoeq' | 'none'; eqEnabled: boolean; eqPreset: EqPresetId; eqBands: number[]; bitPerfect: boolean } {
+  const key = (deviceId ?? '').trim();
+  if (key && profiles[key]) {
+    const saved = profiles[key]!;
+    return {
+      source: 'saved',
+      eqEnabled: saved.bitPerfect ? false : saved.eqEnabled,
+      eqPreset: saved.eqPreset,
+      eqBands: saved.eqBands ? normalizeEqBands(saved.eqBands) : presetBandsFor(saved.eqPreset),
+      bitPerfect: saved.bitPerfect,
+    };
+  }
+  const autoPreset = detectAutoEqPreset(deviceName, isAirPods);
+  if (autoPreset) {
+    return {
+      source: 'autoeq',
+      eqEnabled: true,
+      eqPreset: autoPreset,
+      eqBands: presetBandsFor(autoPreset),
+      bitPerfect: false,
+    };
+  }
+  return {
+    source: 'none',
+    eqEnabled: false,
+    eqPreset: 'flat',
+    eqBands: [...ZERO_EQ_BANDS],
+    bitPerfect: false,
+  };
 }
 
 export function isDspActive(settings: DspSettings): boolean {
@@ -199,7 +329,7 @@ export function createDspChain(ctx: AudioContext, destination: AudioNode): DspCh
     const filter = ctx.createBiquadFilter();
     filter.type = idx === 0 ? 'lowshelf' : idx === EQ_BAND_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
     filter.frequency.value = freq;
-    filter.Q.value = 1.2;
+    filter.Q.value = EQ_BAND_Q[idx] ?? 1.2;
     filter.gain.value = 0;
     return filter;
   });
@@ -233,15 +363,18 @@ export function createDspChain(ctx: AudioContext, destination: AudioNode): DspCh
   const cfCrossGain = new GainNode(ctx, { gain: 0 });
   const cfSum = new GainNode(ctx, { gain: 1 });
 
-  // 4. Real-Time Vocal Remover (Mid-Side L-R in vocal band 280Hz-3.8kHz, preserving sub-bass)
+  // 4. Real-Time Vocal Remover (True stereo Mid-Side L-R in vocal band 260Hz+, preserving mono sub-bass)
   const vrDry = new GainNode(ctx, { gain: 1 });
   const vrWet = new GainNode(ctx, { gain: 0 });
   const vrSplitter = ctx.createChannelSplitter(2);
   const vrInvR = new GainNode(ctx, { gain: -1 });
   const vrInvL = new GainNode(ctx, { gain: -1 });
-  const vrMidHighpass = ctx.createBiquadFilter();
-  vrMidHighpass.type = 'highpass';
-  vrMidHighpass.frequency.value = 260;
+  const vrMidHighpassL = ctx.createBiquadFilter();
+  vrMidHighpassL.type = 'highpass';
+  vrMidHighpassL.frequency.value = 260;
+  const vrMidHighpassR = ctx.createBiquadFilter();
+  vrMidHighpassR.type = 'highpass';
+  vrMidHighpassR.frequency.value = 260;
   const vrSideDiffL = new GainNode(ctx, { gain: 0.72 });
   const vrSideDiffR = new GainNode(ctx, { gain: 0.72 });
   const vrBassLowpass = ctx.createBiquadFilter();
@@ -308,7 +441,7 @@ export function createDspChain(ctx: AudioContext, destination: AudioNode): DspCh
   vrDry.connect(vrSum);
 
   cfSum.connect(vrSplitter);
-  // L - R -> Side L
+  // L - R -> Side L (dedicated highpass so L-R and R-L never cancel each other)
   vrSplitter.connect(vrSideDiffL, 0);
   vrSplitter.connect(vrInvR, 1);
   vrInvR.connect(vrSideDiffL);
@@ -320,9 +453,10 @@ export function createDspChain(ctx: AudioContext, destination: AudioNode): DspCh
   cfSum.connect(vrBassLowpass);
   vrBassLowpass.connect(vrBassGain);
 
-  vrSideDiffL.connect(vrMidHighpass);
-  vrMidHighpass.connect(vrMerger, 0, 0);
-  vrSideDiffR.connect(vrMerger, 0, 1);
+  vrSideDiffL.connect(vrMidHighpassL);
+  vrMidHighpassL.connect(vrMerger, 0, 0);
+  vrSideDiffR.connect(vrMidHighpassR);
+  vrMidHighpassR.connect(vrMerger, 0, 1);
   vrBassGain.connect(vrMerger, 0, 0);
   vrBassGain.connect(vrMerger, 0, 1);
   vrMerger.connect(vrWet);
