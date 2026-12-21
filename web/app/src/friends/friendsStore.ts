@@ -523,7 +523,7 @@ export const useFriends = create<FriendsState>()((set, get) => ({
       set({ playingFriendId: friend.userId });
       toast(`Matching "${item.title}"…`);
       try {
-        const matched = await matchToYouTube({
+        const result = await matchToYouTube({
           id: friend.spotifyTrackId,
           title: item.title,
           artist: item.artist,
@@ -531,6 +531,7 @@ export const useFriends = create<FriendsState>()((set, get) => ({
           durationMs: 0,
           imageUrl: item.artworkUrl ?? null,
         });
+        const matched = result.kind === 'confident' || result.kind === 'guessed' ? result.track : null;
         if (!matched) {
           toast('Couldn’t find a playable match on YouTube Music');
           return;

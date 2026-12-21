@@ -1,10 +1,11 @@
 import type { SpotifyPlaylist, SpotifyTrack } from '@music/shared/bridge';
-import { best, type MatchCandidate } from '@/data/match/trackMatcher';
+import { best, ranked } from '@/data/match/trackMatcher';
 import { searchSongs } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { getBridge } from '@/extension/bridge';
 import { isProviderCoolingDown, trackedProviderCall } from '@/lib/providerHealth';
 import { getCachedMatch, putCachedMatch } from './matchCache';
+import { candidateOf, pickMatch, pickOf, targetOf, type SpotifyMatch } from './spotifyMatch';
 
 /**
  * Spotify through the extension (prompt §7.1): the library, a playlist's
@@ -49,61 +50,53 @@ export async function fetchSpotifyTracks(playlistId: string, onPage: (soFar: Spo
   return out;
 }
 
-/** A Spotify row as a list row, before its YouTube Music version is known. */
-export function pendingTrack(track: SpotifyTrack, unavailable: 'matching' | 'missing' = 'matching'): Track {
-  return {
-    videoId: `spotify:${track.id}`,
-    title: track.title,
-    artists: track.artist ? track.artist.split(', ').map((name) => ({ name, id: null })) : [],
-    album: track.album ? { name: track.album, id: null } : null,
-    durationSec: track.durationMs > 0 ? Math.round(track.durationMs / 1000) : null,
-    explicit: false,
-    thumbnail: track.imageUrl,
-    index: null,
-    plays: null,
-    unavailable,
-  };
+export { candidateOf, pendingTrack } from './spotifyMatch';
+
+/** The search that stands for [track]: its title and artists. */
+export function searchQuery(track: Pick<SpotifyTrack, 'title' | 'artist'>): string {
+  return [track.title, track.artist].filter((s) => s.trim()).join(' ');
 }
 
-export function candidateOf(track: Track): MatchCandidate {
-  return {
-    title: track.title,
-    artist: track.artists.map((a) => a.name).join(', '),
-    durationSec: track.durationSec,
-    album: track.album?.name ?? null,
-    explicit: track.explicit,
-  };
-}
-
-const matched = new Map<string, Track | null>();
+const matched = new Map<string, SpotifyMatch>();
 
 /**
- * The YouTube Music song that is [track], or null if there is none:
- * the best candidate by title, artist, length and album, and failing that
- * the search's first hit (SpotifyImporter.matchTrack).
+ * The YouTube Music song that is [track] (confident when the matcher accepts
+ * one, guessed when it takes the search's first hit, missing when there are
+ * none, or the user's own earlier review pick).
  */
-export async function matchToYouTube(track: SpotifyTrack): Promise<Track | null> {
+export async function matchToYouTube(track: SpotifyTrack): Promise<SpotifyMatch> {
+  const savedPick = pickOf(track.id);
+  if (savedPick) return savedPick;
   if (matched.has(track.id)) return matched.get(track.id)!;
   const cached = await getCachedMatch(track.id);
   if (cached.hit) {
-    matched.set(track.id, cached.track);
-    return cached.track;
+    const out: SpotifyMatch = cached.track ? { kind: 'confident', track: cached.track } : { kind: 'missing' };
+    matched.set(track.id, out);
+    return out;
   }
-  if (isProviderCoolingDown('spotify:yt-match')) return null;
-  const query = [track.title, track.artist].filter((s) => s.trim()).join(' ');
+  if (isProviderCoolingDown('spotify:yt-match')) return { kind: 'missing' };
+  const query = searchQuery(track);
   const candidates = await trackedProviderCall('spotify:yt-match', () => searchSongs(query));
-  const target = {
-    title: track.title,
-    artist: track.artist,
-    durationSec: track.durationMs > 0 ? Math.round(track.durationMs / 1000) : null,
-    album: track.album,
-  };
-  const scored = best(candidates.map((c) => ({ ...candidateOf(c), track: c })), target);
-  const found = scored?.track ?? candidates[0] ?? null;
-  const result = found && { ...found, thumbnail: found.thumbnail ?? track.imageUrl };
-  matched.set(track.id, result);
-  void putCachedMatch(track.id, result);
-  return result;
+  const out = pickMatch(candidates, targetOf(track));
+  matched.set(track.id, out);
+  if (out.kind === 'confident') {
+    void putCachedMatch(track.id, { ...out.track, thumbnail: out.track.thumbnail ?? track.imageUrl });
+  } else if (out.kind === 'missing') {
+    void putCachedMatch(track.id, null);
+  }
+  return out;
+}
+
+/**
+ * Songs to offer when reviewing [track]: ranked matches first, then the rest
+ * of the search results in order (deduplicated by videoId).
+ */
+export async function reviewCandidates(query: string, track: SpotifyTrack): Promise<Track[]> {
+  const hits = await searchSongs(query);
+  const target = targetOf(track);
+  const accepted = ranked(hits.map((t) => ({ ...candidateOf(t), track: t })), target).map((c) => c.track);
+  const seen = new Set(accepted.map((t) => t.videoId));
+  return [...accepted, ...hits.filter((t) => !seen.has(t.videoId))];
 }
 
 // ---- Canvas (SpotifyCanvas / DesktopSpotifyCanvas) ---------------------------------

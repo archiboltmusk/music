@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import { ListPlus } from 'lucide-react';
+import { ListChecks, ListPlus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { DetailHeader, detailButton } from '@/components/music/DetailHeader';
@@ -17,6 +17,7 @@ import { useArtworkColor } from '@/lib/artworkColor';
 import { usePageTint } from '@/lib/usePageTint';
 import { PlaylistSkeleton } from '@/skeletons/PageSkeletons';
 import { detailFooter } from './pageStyles';
+import { SpotifyReviewDialog } from './SpotifyReviewDialog';
 
 /**
  * A Spotify playlist as an ordinary playlist page (MainViewModel.openSpotifyPage):
@@ -30,6 +31,7 @@ export default function SpotifyPlaylistPage() {
   const signedIn = useSpotifySignedIn();
   const info = useSpotifyPlaylistInfo(id);
   const rows = useSpotifyRows(id);
+  const [reviewing, setReviewing] = useState(false);
   usePageTint(useArtworkColor(info.data?.imageUrl));
 
   if (extension.state === 'missing') return <NeedsExtension what="your Spotify playlists" />;
@@ -39,10 +41,13 @@ export default function SpotifyPlaylistPage() {
 
   const playable = rows.rows.filter((t) => !t.unavailable);
   const missing = rows.rows.filter((t) => t.unavailable === 'missing');
+  const guesses = playable.filter((t) => t.guess);
+  const toReview = guesses.length + missing.length;
   const total = Math.max(rows.total, info.data.total);
   const meta = [
     `${total} ${total === 1 ? 'song' : 'songs'}`,
     rows.matching > 0 ? `finding on YouTube Music, ${rows.rows.length - rows.matching} of ${rows.rows.length}` : null,
+    rows.matching === 0 && guesses.length > 0 ? `${guesses.length} ${guesses.length === 1 ? 'best guess' : 'best guesses'}` : null,
     rows.matching === 0 && missing.length > 0 ? `${missing.length} not on YouTube Music` : null,
   ]
     .filter(Boolean)
@@ -69,6 +74,16 @@ export default function SpotifyPlaylistPage() {
         onShuffle={() => shuffleList(playable, context)}
         extra={
           <>
+            {rows.matching === 0 && toReview > 0 && (
+              <button
+                className={detailButton.pill}
+                title="Check unsure and missing matches before importing"
+                onClick={() => setReviewing(true)}
+              >
+                <ListChecks size={16} strokeWidth={2.2} />
+                <span>Review {toReview}</span>
+              </button>
+            )}
             <OfflineSyncButton
               collectionId={`spotify:${id}`}
               kind="playlist"
@@ -84,6 +99,7 @@ export default function SpotifyPlaylistPage() {
       <footer className={detailFooter}>
         <p>From Spotify. Songs are matched to YouTube Music by title, artist and length.</p>
       </footer>
+      {reviewing && <SpotifyReviewDialog rows={rows} onClose={() => setReviewing(false)} />}
     </>
   );
 }

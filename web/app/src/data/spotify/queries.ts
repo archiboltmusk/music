@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react';
 import type { SpotifyTrack } from '@music/shared/bridge';
 import type { Track } from '@/data/music/types';
 import { useSpotifyAuth, useSpotifySignedIn } from '@/extension/useSpotifyAuth';
-import { fetchSpotifyPlaylistInfo, fetchSpotifyPlaylists, fetchSpotifyTracks, matchToYouTube, pendingTrack } from './api';
+import { fetchSpotifyPlaylistInfo, fetchSpotifyPlaylists, fetchSpotifyTracks, matchToYouTube } from './api';
+import { pendingTrack, rememberPick, rowOf, type SpotifyMatch, type UserPick } from './spotifyMatch';
 
 export function useSpotifyPlaylists() {
   const signedIn = useSpotifySignedIn();
@@ -38,6 +39,12 @@ export interface SpotifyRows {
   matching: number;
 }
 
+export interface SpotifyRowsHandle extends SpotifyRows {
+  retry: () => void;
+  spotifyTrack: (index: number) => SpotifyTrack | undefined;
+  applyReview: (choices: ReadonlyMap<number, UserPick>) => void;
+}
+
 /**
  * One playlist's rows and their matches (MainViewModel.openSpotifyPage). The
  * rows go up as soon as they are read, marked as still matching, and are
@@ -65,6 +72,27 @@ class PlaylistJob {
     const rows = change.rows ?? this.state.rows;
     this.state = { ...this.state, ...change, matching: rows.filter((r) => r.unavailable === 'matching').length };
     this.listeners.forEach((l) => l());
+  }
+
+  /** The Spotify track behind row [index]. */
+  spotifyTrack(index: number): SpotifyTrack | undefined {
+    return this.source[index];
+  }
+
+  /**
+   * What the user chose when reviewing, by row: each pick is remembered for
+   * the track (every playlist it is in) and shown at once.
+   */
+  applyReview(choices: ReadonlyMap<number, UserPick>) {
+    if (!choices.size) return;
+    const rows = [...this.state.rows];
+    choices.forEach((pick, index) => {
+      const track = this.source[index];
+      if (!track) return;
+      rememberPick(track.id, pick);
+      rows[index] = rowOf(track, pick);
+    });
+    this.emit({ rows });
   }
 
   retry() {
@@ -99,10 +127,10 @@ class PlaylistJob {
       this.inFlight.add(index);
       const track = this.source[index]!;
       void matchToYouTube(track)
-        .catch(() => null)
-        .then((found) => {
+        .catch((): SpotifyMatch => ({ kind: 'missing' }))
+        .then((match) => {
           const rows = [...this.state.rows];
-          rows[index] = found ?? pendingTrack(track, 'missing');
+          rows[index] = rowOf(track, match);
           this.emit({ rows });
         })
         .finally(() => {
@@ -116,7 +144,7 @@ class PlaylistJob {
 const jobs = new Map<string, PlaylistJob>();
 
 /** Per account and playlist: another account's rows are never shown. */
-export function useSpotifyRows(playlistId: string): SpotifyRows & { retry: () => void } {
+export function useSpotifyRows(playlistId: string): SpotifyRowsHandle {
   const auth = useSpotifyAuth();
   const account = auth.state === 'ready' && auth.auth.signedIn ? (auth.auth.user?.name ?? '?') : null;
   const key = `${account}|${playlistId}`;
@@ -127,7 +155,12 @@ export function useSpotifyRows(playlistId: string): SpotifyRows & { retry: () =>
   }
   const current = job;
   const state = useSyncExternalStore(account ? current.subscribe : noSubscribe, () => current.state);
-  return { ...state, retry: () => current.retry() };
+  return {
+    ...state,
+    retry: () => current.retry(),
+    spotifyTrack: (index) => current.spotifyTrack(index),
+    applyReview: (choices) => current.applyReview(choices),
+  };
 }
 
 const noSubscribe = () => () => undefined;
