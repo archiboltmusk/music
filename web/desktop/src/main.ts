@@ -28,6 +28,7 @@ import { disposeLyricsOverlay, toggleLyricsOverlay, updateLyricsOverlay, type Ly
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
 import { startConnectServer } from './connectServer';
 import { fetchWebLyrics } from './webLyrics';
+import { getWhisperStatus, transcribeAudioWithWhisper } from './whisper';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
 
 
@@ -608,6 +609,17 @@ app.whenReady().then(async () => {
       updateLyricsOverlay(payload as LyricsOverlayPayload);
     }
   });
+  ipcMain.handle('bitchord-whisper:status', (event) => (fromPage(event) ? getWhisperStatus() : null));
+  ipcMain.handle('bitchord-whisper:transcribe', async (event, audioSource: unknown, opts: unknown) =>
+    fromPage(event) && typeof audioSource === 'string'
+      ? transcribeAudioWithWhisper(
+          audioSource,
+          opts && typeof opts === 'object'
+            ? (opts as { language?: string; prompt?: string; trackId?: string; durationSec?: number | null; forceRefresh?: boolean })
+            : undefined,
+        )
+      : { ok: false, error: 'Invalid request' },
+  );
 
   // The app's own folder in the user's Music directory, and its JSON config.
   ipcMain.handle('bitchord-app:get-root', (event) => (fromPage(event) ? ensureAppFolders() : null));
@@ -743,6 +755,10 @@ app.whenReady().then(async () => {
       mood?: string | null;
       automix?: boolean;
       lyricLine?: string | null;
+      volume?: number;
+      driveActive?: boolean;
+      liked?: boolean;
+      upNext?: Array<{ queueIndex: number; title: string; artist: string; artworkUrl?: string | null }>;
     };
     connectStatus.title = meta.title ?? null;
     connectStatus.artist = meta.artist ?? null;
@@ -770,6 +786,10 @@ app.whenReady().then(async () => {
       mood: meta.mood ?? null,
       automix: meta.automix,
       lyricLine: meta.lyricLine ?? null,
+      volume: meta.volume,
+      driveActive: meta.driveActive,
+      liked: meta.liked,
+      upNext: meta.upNext,
     });
     updateNativeNowPlaying(
       meta.title
