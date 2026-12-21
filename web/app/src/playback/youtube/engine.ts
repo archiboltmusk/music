@@ -15,11 +15,13 @@ import {
   type WebDavTrackRecord,
 } from '../localLibrary';
 import { timed, trackLog } from '../trackLog';
+import { isDriveCellularSafe, isDriveRuntimeActive } from '../mood/moodEngine';
+import { isVenueModeActive } from '../venueMode';
 import { botguard } from './botguard';
 import { config } from '@/config';
 import { getBridge } from '@/extension/bridge';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
-import { isLossless, summary } from '@/addons/format';
+import { isDolbyAtmos, isLossless, summary } from '@/addons/format';
 import { mimeTypeFor, MEDIA_SCHEME, proxied } from '@/addons/media';
 import { useIndiaMusic } from '@/data/india/preferences';
 import { addonStreamFor, clearAddonLookups, isAddonKey, streamForKey, type ResolvedAddonStream } from '@/addons/resolve';
@@ -28,6 +30,7 @@ import {
   allowUpgrades,
   beginUpgrade,
   endUpgrade,
+  isBetterAddonStream,
   isPinned,
   noteNothingBetter,
   pin,
@@ -54,6 +57,7 @@ import {
   type ResolvedPlayer,
 } from './resolver';
 import { ShakaPlayerAdapter } from './ShakaPlayerAdapter';
+import { startAudio } from './startAudio';
 
 /** What the engine knows about the track it loaded. */
 export interface LoadedTrack {
@@ -177,6 +181,8 @@ export class YouTubeEngine {
   private yt: Innertube | null = null;
   private generation = 0;
   private loading = false;
+  /** Fails the load's wait for its first audio, while one is waiting (firstAudio). */
+  private refuseFirstAudio: ((error: Error) => void) | null = null;
   private current: { videoId: string; client: PlayerClientName; signed: boolean } | null = null;
   /** The response the playing track streams from, when it has direct URLs; the video picture comes from it too. */
   private direct: ResolvedPlayer | null = null;
@@ -253,7 +259,7 @@ export class YouTubeEngine {
       // callback restarts streaming instead, which builds a fresh request.
       streaming: {
         bufferingGoal: 45,
-        rebufferingGoal: 0.01,
+        rebufferingGoal: 1.5,
         bufferBehind: 30,
         retryParameters: { maxAttempts: 1, baseDelay: 1000, backoffFactor: 1, fuzzFactor: 0.5, timeout: 30_000 },
         // A refusal is handled by moving to the next client (onShakaError);
@@ -331,7 +337,7 @@ export class YouTubeEngine {
         if (!resolved) throw new UnplayableError('The addon has no stream for this track');
         return await this.startAddonStream(player, videoId, resolved, meta, startSec, autoplay, generation);
       }
-      if (prefetchedStream && !youtubeOnly && !isVideo) {
+      if (prefetchedStream && !youtubeOnly && !isVideo && isLossless(prefetchedStream.format) === true) {
         const fromPrefetch = await this.playAddon(
           player,
           videoId,
@@ -346,8 +352,9 @@ export class YouTubeEngine {
       }
       // A YouTube Music track: its addon copy is looked for from the start
       // (SourceResolver). A track put back on YouTube's own copy isn't.
+      const venueSafe = isVenueModeActive() || isDriveCellularSafe();
       const lookup = meta && config.desktop && !youtubeOnly && !isVideo && !youtubeFirst && !isPinned(videoId) ? this.lookUp(meta) : null;
-      const direct = !youtubeFirst && useAddons.getState().directSourceStream && !inParty;
+      const direct = !youtubeFirst && !venueSafe && useAddons.getState().directSourceStream && !inParty;
       let addonFailed = false;
       if (lookup && meta && direct) {
         // Direct Source Stream: the addons are waited for, and YouTube is the fallback.
@@ -839,12 +846,53 @@ export class YouTubeEngine {
     try {
       const track = await this.startAddonStream(player, videoId, resolved, meta, startSec, autoplay, generation);
       trackLog.i(`playing from ${track.client}, ${track.format}, first audio after ${Math.round(performance.now() - started)}ms`, videoId);
+      // If we started on a lossy or 16-bit lossless copy, silently look for 24-bit Hi-Res or Dolby Atmos in the background.
+      if (config.desktop && !isAddonKey(videoId) && !upgradesRefused(videoId)) {
+        const preferAtmos = useAddons.getState().preferDolbyAtmos;
+        const alreadyBest =
+          (preferAtmos && isDolbyAtmos(resolved.format)) ||
+          (!preferAtmos && (resolved.format.bitDepth ?? 0) >= 24 && (resolved.format.sampleRateHz ?? 0) > 48_000);
+        if (!alreadyBest) {
+          void this.upgradeAddonStreamInBackground(videoId, meta, resolved);
+        }
+      }
       return track;
     } catch (error) {
       if (error instanceof SupersededError) throw error;
       trackLog.w(`${resolved.sourceName} wouldn't play (${describe(error)}); playing from YouTube`, videoId);
       refuseUpgrades(videoId);
       return null;
+    }
+  }
+
+  /** Background pass to seamlessly upgrade a playing addon stream (e.g. 16-bit FLAC -> 24/192 Hi-Res or Dolby Atmos). */
+  private async upgradeAddonStreamInBackground(
+    videoId: string,
+    meta: TrackMeta,
+    current: ResolvedAddonStream,
+  ): Promise<void> {
+    await ensureAddonsLoaded();
+    if (!useAddons.getState().playFromAddons) return;
+    const abort = (this.trackAbort ??= new AbortController());
+    const generation = this.generation;
+    const preferAtmos = config.desktop && useAddons.getState().preferDolbyAtmos;
+    try {
+      const playingSec = Number.isFinite(this.audio.duration) && this.audio.duration > 0 ? Math.round(this.audio.duration) : null;
+      const durationSec = targetDuration(meta.durationSec, playingSec);
+      const slack = lengthSlackSec();
+      const candidate = await addonStreamFor({ ...targetOf(meta), durationSec }, abort.signal, {
+        exclude: current.configId,
+        timeoutMs: 8_000,
+      });
+      if (!candidate || abort.signal.aborted || generation !== this.generation) return;
+      const remaining = this.audio.duration - this.audio.currentTime;
+      if (Number.isFinite(remaining) && remaining < 35) return;
+      if (!sameRecording(candidate.durationSec, durationSec, slack)) return;
+      if (!isBetterAddonStream(candidate.format, current.format, preferAtmos)) return;
+      trackLog.i(`background upgrade: ${summary(current.format)} -> ${summary(candidate.format)} from ${candidate.sourceName}`, videoId);
+      await this.swapIn(videoId, meta, candidate);
+    } catch (error) {
+      trackLog.d(`background addon upgrade skipped: ${describe(error)}`, videoId);
     }
   }
 
@@ -868,7 +916,7 @@ export class YouTubeEngine {
     inFlight: Promise<ResolvedAddonStream | null> | null,
     byHand: boolean,
   ): Promise<boolean> {
-    if (!byHand && upgradesRefused(videoId)) return false;
+    if (!byHand && (isPinned(videoId) || upgradesRefused(videoId))) return false;
     await ensureAddonsLoaded();
     if (!useAddons.getState().playFromAddons || (!activeAddons().length && !useIndiaMusic.getState().jiosaavnAudio)) {
       return false;
@@ -878,25 +926,89 @@ export class YouTubeEngine {
     beginUpgrade(videoId);
     let floor: { kbps: number | null; servedBy: string | null } = { kbps: playingKbps, servedBy: null };
     let swapped = false;
+    let shouldRetryLater = false;
     try {
       for (let pass = 0; pass < 2; pass++) {
         const found = await this.findBetter(videoId, meta, floor, pass === 0 ? inFlight : null, abort.signal);
-        if (!found || abort.signal.aborted || generation !== this.generation) return swapped;
+        if (!found || abort.signal.aborted || generation !== this.generation) {
+          shouldRetryLater = !found && !abort.signal.aborted && generation === this.generation;
+          return swapped;
+        }
         const remaining = this.audio.duration - this.audio.currentTime;
         if (!byHand && Number.isFinite(remaining) && remaining < 35) return swapped;
         const result = await this.swapIn(videoId, meta, found);
+        if (result === 'unavailable') {
+          shouldRetryLater = true;
+          return swapped;
+        }
         if (result === 'stopped') return swapped;
         swapped = true;
         if (result === 'merged' || isLossless(found.format) === true) return true;
         generation = this.generation;
         floor = { kbps: found.format.kbps, servedBy: found.configId };
       }
+      shouldRetryLater = !swapped && !abort.signal.aborted && generation === this.generation;
       return swapped;
     } catch (error) {
       trackLog.w(`second look failed: ${describe(error)}`, videoId);
+      shouldRetryLater = !swapped && !abort.signal.aborted && generation === this.generation;
       return swapped;
     } finally {
       endUpgrade(videoId);
+      if (
+        shouldRetryLater &&
+        !byHand &&
+        !swapped &&
+        !abort.signal.aborted &&
+        generation === this.generation &&
+        this.onYouTube?.videoId === videoId &&
+        !isPinned(videoId) &&
+        !upgradesRefused(videoId)
+      ) {
+        this.scheduleContinuousLosslessRetries(videoId, meta, floor.kbps, abort.signal, generation);
+      }
+    }
+  }
+
+  /**
+   * Starts a background addon lookup/upgrade on a track that began via
+   * `youtubeFirst: true` (AutoMix or Crossfade) once it becomes the front deck.
+   */
+  triggerBackgroundUpgrade(prefetchedStream?: ResolvedAddonStream | null): void {
+    const on = this.onYouTube;
+    if (!on || !config.desktop || this.loading || isPinned(on.videoId) || upgradesRefused(on.videoId)) return;
+    if (useUpgrades.getState().upgrading.includes(on.videoId)) return;
+    if (prefetchedStream && (isLossless(prefetchedStream.format) === true || isDolbyAtmos(prefetchedStream.format))) {
+      void this.secondLook(on.videoId, on.meta, on.kbps, Promise.resolve(prefetchedStream), false);
+      return;
+    }
+    void this.secondLook(on.videoId, on.meta, on.kbps, null, false);
+  }
+
+  /** Quietly re-checks addons at 15s and 60s when a track is still playing lossy YouTube audio. */
+  private scheduleContinuousLosslessRetries(
+    videoId: string,
+    meta: TrackMeta,
+    playingKbps: number | null,
+    signal: AbortSignal,
+    generation: number,
+  ): void {
+    for (const delayMs of [15_000, 60_000]) {
+      const timer = window.setTimeout(() => {
+        if (signal.aborted || generation !== this.generation || this.loading || this.onYouTube?.videoId !== videoId) return;
+        const remaining = this.audio.duration - this.audio.currentTime;
+        if (Number.isFinite(remaining) && remaining < 35) return;
+        if (isPinned(videoId) || upgradesRefused(videoId)) return;
+        void this.findBetter(videoId, meta, { kbps: playingKbps, servedBy: null }, null, signal)
+          .then((found) => {
+            if (!found || signal.aborted || generation !== this.generation || this.onYouTube?.videoId !== videoId) return;
+            if (isLossless(found.format) === true || isDolbyAtmos(found.format)) {
+              return this.swapIn(videoId, meta, found);
+            }
+          })
+          .catch(() => {});
+      }, delayMs);
+      signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
     }
   }
 
@@ -915,19 +1027,24 @@ export class YouTubeEngine {
       if (!sameRecording(candidate.durationSec, durationSec, slack)) {
         return `runs ${candidate.durationSec ?? '?'}s against ${durationSec ?? '?'}s playing, outside ±${slack}s`;
       }
-      if (!worthSwapping(candidate.format, floor.kbps)) return `isn't enough better than ${floor.kbps ?? '?'} kbps`;
+      const avoidsDownsampling =
+        this.onYouTube?.videoId === videoId &&
+        candidate.format.sampleRateHz === 44_100;
+      if (!worthSwapping(candidate.format, floor.kbps, { avoidsDownsampling })) {
+        return `isn't enough better than ${floor.kbps ?? '?'} kbps`;
+      }
       return null;
     };
     let exclude = floor.servedBy;
     if (inFlight) {
       const late = await inFlight;
       if (signal.aborted) return null;
-      // It ran to an answer with no time limit: nothing there means nothing to find.
-      if (!late) return null;
-      const why = refusal(late);
-      if (!why) return late;
-      trackLog.d(`${late.sourceName}'s ${summary(late.format)} ${why}; asking the others`, videoId);
-      exclude = late.configId;
+      if (late) {
+        const why = refusal(late);
+        if (!why) return late;
+        trackLog.d(`${late.sourceName}'s ${summary(late.format)} ${why}; asking the others`, videoId);
+        exclude = late.configId;
+      }
     }
     const fresh = await addonStreamFor({ ...targetOf(meta), durationSec }, signal, { exclude });
     if (signal.aborted) return null;
@@ -962,14 +1079,15 @@ export class YouTubeEngine {
   }
 
   /** Merges or cuts over to [stream] where the track is. Back to YouTube, for good this launch, if it won't play. */
-  private async swapIn(videoId: string, meta: TrackMeta, stream: ResolvedAddonStream): Promise<'swapped' | 'merged' | 'stopped'> {
+  private async swapIn(videoId: string, meta: TrackMeta, stream: ResolvedAddonStream): Promise<'swapped' | 'merged' | 'unavailable' | 'stopped'> {
     if (this.onMergeSource) {
       const merged = await this.onMergeSource(videoId, meta, stream);
       if (merged === 'merged') {
         this.onYouTube = null;
         return 'merged';
       }
-      if (merged === 'cancelled' || merged === 'unavailable') return 'stopped';
+      if (merged === 'unavailable') return 'unavailable';
+      if (merged === 'cancelled') return 'stopped';
       if (merged === 'failed') {
         refuseUpgrades(videoId);
         return 'stopped';
@@ -1133,14 +1251,10 @@ export class YouTubeEngine {
     const variant = best ?? variants.find((t) => t.active) ?? null;
 
     const playAndWait = async () => {
-      if (autoplay) {
-        await this.audio.play().catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === 'NotAllowedError') {
-            trackLog.w('autoplay was blocked by the browser; waiting for a tap', key);
-          } else throw error;
-        });
-      }
-      await this.firstAudio(generation);
+      if (autoplay) this.audio.muted = false;
+      await startAudio(this.audio, autoplay, this.firstAudio(generation), () =>
+        trackLog.w('autoplay was blocked by the browser; waiting for a tap', key),
+      );
     };
 
     try {
@@ -1281,16 +1395,10 @@ export class YouTubeEngine {
     const format = `${selected.label} ${mode}`;
     if (direct) this.direct = resolved;
 
-    if (autoplay) {
-      await this.audio.play().catch((error: unknown) => {
-        // Autoplay without a gesture is refused; the track is loaded and the
-        // play button will start it.
-        if (error instanceof DOMException && error.name === 'NotAllowedError') {
-          trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
-        } else throw error;
-      });
-    }
-    await this.firstAudio(generation);
+    if (autoplay) this.audio.muted = false;
+    await startAudio(this.audio, autoplay, this.firstAudio(generation), () =>
+      trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId),
+    );
 
     const basic = info.basic_info;
     return {
@@ -1465,16 +1573,24 @@ export class YouTubeEngine {
     const audio = this.audio;
     if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const done = () => {
+      const clear = () => {
         clearTimeout(timer);
         audio.removeEventListener('canplay', done);
+        if (this.refuseFirstAudio === refuse) this.refuseFirstAudio = null;
+      };
+      const done = () => {
+        clear();
         if (generation !== this.generation) reject(new SupersededError('Replaced by a newer load'));
         else resolve();
       };
+      const refuse = (error: Error) => {
+        clear();
+        reject(error);
+      };
       const timer = setTimeout(() => {
-        audio.removeEventListener('canplay', done);
-        reject(new Error(`no audio within ${FIRST_AUDIO_TIMEOUT_MS / 1000}s`));
+        refuse(new Error(`no audio within ${FIRST_AUDIO_TIMEOUT_MS / 1000}s`));
       }, FIRST_AUDIO_TIMEOUT_MS);
+      this.refuseFirstAudio = refuse;
       audio.addEventListener('canplay', done);
     });
   }
@@ -1494,7 +1610,12 @@ export class YouTubeEngine {
       return;
     }
     trackLog.w(line, current?.videoId ?? null);
-    if (this.loading || !current || error.severity !== shaka.util.Error.Severity.CRITICAL) return;
+    if (error.severity !== shaka.util.Error.Severity.CRITICAL) return;
+    if (this.loading) {
+      this.refuseFirstAudio?.(new Error(describe(error)));
+      return;
+    }
+    if (!current) return;
     // Recover once per track and client; later errors from the same stream are echoes.
     this.current = null;
     excludeClient(current.videoId, current.client, `stream error ${error.code}`, current.signed);
@@ -1512,18 +1633,21 @@ export class YouTubeEngine {
   private armStallWatchdog() {
     this.clearStallWatchdog();
     if (this.loading || this.audio.paused || this.audio.ended || (!this.current && !this.addonPlaying)) return;
+    const venueActive = isVenueModeActive() || isDriveRuntimeActive();
+    const initialMs = venueActive ? 1_500 : 2_500;
+    const escalateMs = venueActive ? 1_000 : 1_500;
     this.stallTimer = window.setTimeout(() => {
       this.stallTimer = null;
       if (this.loading || this.audio.paused || this.audio.ended) return;
       if (this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
       const id = this.addonPlaying?.key ?? this.current?.videoId ?? null;
-      trackLog.w('mid-playback stall >8s; retrying stream', id);
-      this.player?.retryStreaming(0.5);
+      trackLog.w(`mid-playback stall >${initialMs / 1000}s; retrying stream`, id);
+      this.player?.retryStreaming(0.25);
       this.stallEscalationTimer = window.setTimeout(() => {
         this.stallEscalationTimer = null;
         this.recoverFromStall();
-      }, 5_000);
-    }, 8_000);
+      }, escalateMs);
+    }, initialMs);
   }
 
   private clearStallWatchdog() {
